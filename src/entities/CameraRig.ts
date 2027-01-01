@@ -3,7 +3,7 @@ import type { CameraViewMode, Vec3, VehicleMode } from '../types';
 import type { CollisionWorld } from '../world/CollisionWorld';
 import { getInteriorAt, getWalkableHeight } from '../world/TerrainHeight';
 
-const MIN_PITCH = 0.08;
+const MIN_PITCH = (-58 * Math.PI) / 180;
 const MAX_PITCH = 1.08;
 const FP_MIN_PITCH = (-65 * Math.PI) / 180;
 const FP_MAX_PITCH = (70 * Math.PI) / 180;
@@ -21,6 +21,7 @@ const LOCK_SENSITIVITY_Y = 0.0024;
 const MAX_LOCK_DELTA = 160;
 const WALL_PULL_MARGIN = 0.38;
 const CAMERA_GROUND_CLEARANCE = 0.9;
+const CAMERA_SKY_LOOK_CLEARANCE = 0.58;
 const INTERIOR_CEILING_MARGIN = 0.35;
 const IGNORE_RAYCAST_TAGS: ReadonlySet<string> = new Set([
   'low_prop',
@@ -169,7 +170,7 @@ export class CameraRig {
     this.viewMode = mode;
 
     if (mode === 'first_person') {
-      const mapped = Math.max(FP_MIN_PITCH, Math.min(FP_MAX_PITCH, -this.pitch * 0.2));
+      const mapped = Math.max(FP_MIN_PITCH, Math.min(FP_MAX_PITCH, -this.pitch * 0.5));
       this.targetFpPitch = mapped;
       this.fpPitch = mapped;
       this.bobBlend = 0;
@@ -335,16 +336,17 @@ export class CameraRig {
     targetX: number,
     targetZ: number,
     rawCamY: number,
+    clearance = CAMERA_GROUND_CLEARANCE,
   ): number {
     let camY = rawCamY;
-    const minGroundY = getWalkableHeight(camX, camZ) + CAMERA_GROUND_CLEARANCE;
+    const minGroundY = getWalkableHeight(camX, camZ) + clearance;
     if (camY < minGroundY) {
       camY = minGroundY;
     }
     const interior = getInteriorAt(camX, camZ) ?? getInteriorAt(targetX, targetZ);
     if (interior) {
       camY = Math.min(camY, interior.ceilingY - INTERIOR_CEILING_MARGIN);
-      camY = Math.max(camY, interior.floorY + CAMERA_GROUND_CLEARANCE);
+      camY = Math.max(camY, interior.floorY + clearance);
     }
     return camY;
   }
@@ -417,7 +419,9 @@ export class CameraRig {
     const cosP = Math.cos(this.pitch);
     const sinY = Math.sin(this.yaw);
     const cosY = Math.cos(this.yaw);
-    let desiredDist = this.distance;
+    // Gently tighten arm distance & clearance when tilting upward to gaze at the sky
+    const skyBlend = this.pitch < 0 ? Math.min(1, -this.pitch / Math.abs(MIN_PITCH)) : 0;
+    let desiredDist = this.distance * (1 - skyBlend * 0.34);
     let camX = this.smoothedTarget.x + sinY * cosP * desiredDist;
     let camZ = this.smoothedTarget.z + cosY * cosP * desiredDist;
 
@@ -432,19 +436,23 @@ export class CameraRig {
       );
       if (hit.hit) {
         hitWall = true;
-        desiredDist = Math.max(1.1, this.distance * hit.t - WALL_PULL_MARGIN);
+        desiredDist = Math.max(1.1, desiredDist * hit.t - WALL_PULL_MARGIN);
         camX = this.smoothedTarget.x + sinY * cosP * desiredDist;
         camZ = this.smoothedTarget.z + cosY * cosP * desiredDist;
       }
     }
 
-    let camY = this.smoothedTarget.y + Math.sin(this.pitch) * desiredDist;
+    const groundClearance =
+      CAMERA_GROUND_CLEARANCE +
+      (CAMERA_SKY_LOOK_CLEARANCE - CAMERA_GROUND_CLEARANCE) * skyBlend;
+    const rawCamY = this.smoothedTarget.y + Math.sin(this.pitch) * desiredDist;
+    let camY = rawCamY;
 
     const midGround =
       getWalkableHeight(
         (this.smoothedTarget.x + camX) * 0.5,
         (this.smoothedTarget.z + camZ) * 0.5,
-      ) + CAMERA_GROUND_CLEARANCE;
+      ) + groundClearance;
     camY = Math.max(camY, midGround);
     camY = this.clampCameraY(
       camX,
@@ -452,6 +460,7 @@ export class CameraRig {
       this.smoothedTarget.x,
       this.smoothedTarget.z,
       camY,
+      groundClearance,
     );
 
     const desiredPos = new THREE.Vector3(camX, camY, camZ);
@@ -468,6 +477,7 @@ export class CameraRig {
         this.smoothedTarget.x,
         this.smoothedTarget.z,
         this.smoothedCamPos.y,
+        groundClearance,
       );
     }
 
@@ -475,7 +485,18 @@ export class CameraRig {
     this.hasLastTargetPos = true;
 
     this.camera.position.copy(this.smoothedCamPos);
-    this.camera.lookAt(this.smoothedTarget);
+    if (this.pitch < 0) {
+      // Preserve upward sky-look pitch angle even when camY stays clamped above ground
+      const clampLift = Math.max(0, this.smoothedCamPos.y - rawCamY);
+      this.lookAtTemp.set(
+        this.smoothedTarget.x,
+        this.smoothedTarget.y + clampLift,
+        this.smoothedTarget.z,
+      );
+      this.camera.lookAt(this.lookAtTemp);
+    } else {
+      this.camera.lookAt(this.smoothedTarget);
+    }
   }
 
   private updateFirstPerson(clampedDt: number, target: Vec3, isResting: boolean): void {
