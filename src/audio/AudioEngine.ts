@@ -1,19 +1,47 @@
 import type { GameStateStore } from '../state/GameState';
-import type { AudioCueName, AudioSettings, SurfaceType, Vec3 } from '../types';
-import { WATERFALL_SPEC, getRiverDistance, getRiverWidth } from '../world/TerrainHeight';
+import type {
+  AudioCueName,
+  AudioSettings,
+  RegionalMusicStyle,
+  RegionZone,
+  SurfaceType,
+  Vec3,
+} from '../types';
+import {
+  COAST_START_Z,
+  WATERFALL_SPEC,
+  getRegionZone,
+  getRiverDistance,
+  getRiverWidth,
+} from '../world/TerrainHeight';
 
-// Vietnamese / East-Asian major pentatonic (D ngũ cung: D, E, F#, A, B)
-const PENTATONIC_HZ = [
-  293.66, // D4
-  329.63, // E4
-  369.99, // F#4
-  440.0, // A4
-  493.88, // B4
-  587.33, // D5
-  659.25, // E5
-  739.99, // F#5
-  880.0, // A5
-] as const;
+type ActiveMusicStyle = Exclude<RegionalMusicStyle, 'auto'>;
+
+// 4 authentic regional Vietnamese pentatonic scales
+const SCALES_HZ: Record<ActiveMusicStyle, readonly number[]> = {
+  // Đàn Tranh Bắc Bộ — bright D major pentatonic (D, E, F#, A, B)
+  dan_tranh_bac: [293.66, 329.63, 369.99, 440.0, 493.88, 587.33, 659.25, 739.99, 880.0],
+  // Sáo Trúc Núi Rừng — airy highland A minor pentatonic (A, C, D, E, G)
+  sao_truc_nui: [261.63, 293.66, 329.63, 392.0, 440.0, 523.25, 587.33, 659.25, 783.99],
+  // Đàn Nguyệt Cố Đô — reflective Huế moon lute (D, F, G, A, C)
+  dan_nguyet_hue: [220.0, 261.63, 293.66, 349.23, 392.0, 440.0, 523.25, 587.33, 698.46],
+  // Đờn Ca Tài Tử Nam Bộ — soulful warm G pentatonic (G, A, B, D, E)
+  don_ca_nam: [196.0, 220.0, 246.94, 293.66, 329.63, 392.0, 440.0, 493.88, 587.33],
+};
+
+function zoneToMusicStyle(zone: RegionZone): ActiveMusicStyle {
+  switch (zone) {
+    case 'mountain':
+      return 'sao_truc_nui';
+    case 'central':
+      return 'dan_nguyet_hue';
+    case 'south':
+      return 'don_ca_nam';
+    case 'north':
+    default:
+      return 'dan_tranh_bac';
+  }
+}
 
 const DUCK_LINEAR_GAIN = Math.pow(10, -10 / 20); // ~ -10 dB under dialogue
 
@@ -22,7 +50,6 @@ function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
-// Perceptual slider mapping: square 0..1 slider before applying linear gain, mute at 0
 function sliderToGain(slider01: number): number {
   const c = clamp01(slider01);
   return c <= 0 ? 0 : c * c;
@@ -67,6 +94,9 @@ export class AudioEngine {
   private breezeGain: GainNode | null = null;
   private riverGain: GainNode | null = null;
   private waterfallGain: GainNode | null = null;
+  private rainGain: GainNode | null = null;
+  private rainFilter: BiquadFilterNode | null = null;
+  private surfGain: GainNode | null = null;
   private cricketGain: GainNode | null = null;
   private ambientNodes: AudioNode[] = [];
 
@@ -75,8 +105,10 @@ export class AudioEngine {
   private disposed = false;
   private dialogueDucking = false;
 
-  // Generative music scheduler state
-  private nextPhraseTimer = 2.4;
+  // Generative regional music scheduler state
+  private currentResolvedStyle: ActiveMusicStyle = 'dan_tranh_bac';
+  private nextPhraseTimer = 2.0;
+  private nextBirdTimer = 4.5;
   private cricketPulseTimer = 0;
   private lastNoteIdx = 2;
 
@@ -99,7 +131,6 @@ export class AudioEngine {
     this.store = store;
     this.currentSettings = { ...store.getSnapshot().audio };
 
-    // Auto-unlock cleanly on first user gesture
     window.addEventListener('pointerdown', this.boundUnlock, { passive: true });
     window.addEventListener('keydown', this.boundUnlock, { passive: true });
     document.addEventListener('visibilitychange', this.boundVisibility);
@@ -118,11 +149,22 @@ export class AudioEngine {
       bus.on('dialogue:close', () => {
         this.setDialogueDucking(false);
       }),
+      bus.on('music:style_changed', ({ style }) => {
+        if (style !== 'auto') {
+          this.currentResolvedStyle = style;
+        }
+        // Prompt a gentle transition note soon after switching Jukebox track
+        this.nextPhraseTimer = Math.min(this.nextPhraseTimer, 0.9);
+      }),
     );
   }
 
   isUnlocked(): boolean {
     return this.unlocked && this.ctx !== null && this.ctx.state === 'running';
+  }
+
+  getActiveMusicStyle(): ActiveMusicStyle {
+    return this.currentResolvedStyle;
   }
 
   unlock(): void {
@@ -167,14 +209,13 @@ export class AudioEngine {
     this.limiter.attack.value = 0.004;
     this.limiter.release.value = 0.14;
 
-    // Post-master AnalyserNode for automated audio energy verification
     this.analyser = ctx.createAnalyser();
     this.analyser.fftSize = 512;
     this.analyserBuf = new Float32Array(new ArrayBuffer(this.analyser.fftSize * 4));
 
-    // Subtle pastoral echo send on Music bus (gives đàn tranh & sáo trúc airy valley depth)
+    // Pastoral echo send on Music bus
     this.musicEchoSend = ctx.createGain();
-    this.musicEchoSend.gain.value = 0.28;
+    this.musicEchoSend.gain.value = 0.3;
     const delay = ctx.createDelay(1.0);
     delay.delayTime.value = 0.42;
     const delayFilter = ctx.createBiquadFilter();
@@ -189,7 +230,6 @@ export class AudioEngine {
     feedback.connect(delay);
     delayFilter.connect(this.musicGain);
 
-    // Wire buses
     this.musicGain.connect(this.musicDuckGain);
     this.musicDuckGain.connect(this.masterGain);
     this.ambienceGain.connect(this.masterGain);
@@ -205,12 +245,14 @@ export class AudioEngine {
     const length = sr * 3;
     const buf = ctx.createBuffer(1, length, sr);
     const data = buf.getChannelData(0);
-    let b0 = 0, b1 = 0, b2 = 0;
+    let b0 = 0;
+    let b1 = 0;
+    let b2 = 0;
     for (let i = 0; i < length; i++) {
       const white = Math.random() * 2 - 1;
       b0 = 0.997 * b0 + white * 0.029;
       b1 = 0.985 * b1 + white * 0.032;
-      b2 = 0.950 * b2 + white * 0.048;
+      b2 = 0.95 * b2 + white * 0.048;
       data[i] = (b0 + b1 + b2 + white * 0.09) * 1.4;
     }
     this.noiseBuffer = buf;
@@ -241,7 +283,7 @@ export class AudioEngine {
     breezeSrc.start();
     breezeLfo.start();
 
-    // 2. River water murmur (volume modulated by player distance to river)
+    // 2. River water murmur
     const riverSrc = ctx.createBufferSource();
     riverSrc.buffer = this.noiseBuffer;
     riverSrc.loop = true;
@@ -264,11 +306,11 @@ export class AudioEngine {
     riverSrc.start();
     riverLfo.start();
 
-    // 3. Waterfall ambient murmur (soft filtered roar + mist shimmer fading in near Thác Bạc)
+    // 3. Waterfall ambient murmur (Thác Bạc)
     const wfSrc = ctx.createBufferSource();
     wfSrc.buffer = this.noiseBuffer;
     wfSrc.loop = true;
-    wfSrc.playbackRate.value = 1.07; // Avoid phase correlation with river bed
+    wfSrc.playbackRate.value = 1.07;
     const wfLowpass = ctx.createBiquadFilter();
     wfLowpass.type = 'lowpass';
     wfLowpass.frequency.value = 1220;
@@ -291,7 +333,47 @@ export class AudioEngine {
     wfSrc.start();
     wfLfo.start();
 
-    // 4. Dusk/night soft crickets bed
+    // 4. Soft rain patter (tied to rainIntensity, gently muffled indoors)
+    const rainSrc = ctx.createBufferSource();
+    rainSrc.buffer = this.noiseBuffer;
+    rainSrc.loop = true;
+    rainSrc.playbackRate.value = 1.32;
+    this.rainFilter = ctx.createBiquadFilter();
+    this.rainFilter.type = 'bandpass';
+    this.rainFilter.frequency.value = 1950;
+    this.rainFilter.Q.value = 0.65;
+    this.rainGain = ctx.createGain();
+    this.rainGain.gain.value = 0.0;
+
+    rainSrc.connect(this.rainFilter);
+    this.rainFilter.connect(this.rainGain);
+    this.rainGain.connect(this.ambienceGain);
+    rainSrc.start();
+
+    // 5. Coastal sea surf / waves (rising smoothly near Vinh Biển Ngọc z -> 390+)
+    const surfSrc = ctx.createBufferSource();
+    surfSrc.buffer = this.noiseBuffer;
+    surfSrc.loop = true;
+    surfSrc.playbackRate.value = 0.84;
+    const surfFilter = ctx.createBiquadFilter();
+    surfFilter.type = 'lowpass';
+    surfFilter.frequency.value = 520;
+    const surfLfo = ctx.createOscillator();
+    surfLfo.frequency.value = 0.11;
+    const surfLfoGain = ctx.createGain();
+    surfLfoGain.gain.value = 260;
+    surfLfo.connect(surfLfoGain);
+    surfLfoGain.connect(surfFilter.frequency);
+    this.surfGain = ctx.createGain();
+    this.surfGain.gain.value = 0.0;
+
+    surfSrc.connect(surfFilter);
+    surfFilter.connect(this.surfGain);
+    this.surfGain.connect(this.ambienceGain);
+    surfSrc.start();
+    surfLfo.start();
+
+    // 6. Dusk/night soft crickets bed
     const cricketOsc = ctx.createOscillator();
     cricketOsc.type = 'sine';
     cricketOsc.frequency.value = 4280;
@@ -314,6 +396,9 @@ export class AudioEngine {
       riverLfo,
       wfSrc,
       wfLfo,
+      rainSrc,
+      surfSrc,
+      surfLfo,
       cricketOsc,
     );
   }
@@ -328,7 +413,14 @@ export class AudioEngine {
       muted: Boolean(settings.muted),
     };
 
-    if (!this.ctx || !this.masterGain || !this.musicGain || !this.ambienceGain || !this.sfxGain || !this.uiGain) {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      !this.musicGain ||
+      !this.ambienceGain ||
+      !this.sfxGain ||
+      !this.uiGain
+    ) {
       return;
     }
 
@@ -347,7 +439,6 @@ export class AudioEngine {
     this.dialogueDucking = active;
     if (!this.ctx || !this.musicDuckGain) return;
     const now = this.ctx.currentTime;
-    // Dip ~-10 dB over ~0.25s on open; gently release over ~0.45s on close
     const target = active ? DUCK_LINEAR_GAIN : 1.0;
     const timeConstant = active ? 0.08 : 0.15;
     this.musicDuckGain.gain.setTargetAtTime(target, now, timeConstant);
@@ -358,8 +449,22 @@ export class AudioEngine {
     const clampedDt = Math.min(Math.max(dt, 0), 0.1);
     const now = this.ctx.currentTime;
     const nf = clamp01(nightFactor);
+    const snap = this.store.getSnapshot();
+    const rain = clamp01(snap.calendarWeather?.rainIntensity ?? 0);
+    const sheltered = snap.isSheltered;
 
-    // Update dynamic ambience: river murmur grows louder near riverbank
+    // Resolve regional music style (auto by zone OR explicit Jukebox selection)
+    const desiredStyle: ActiveMusicStyle =
+      snap.musicStyle && snap.musicStyle !== 'auto'
+        ? snap.musicStyle
+        : zoneToMusicStyle(getRegionZone(playerPos.x, playerPos.z));
+    if (desiredStyle !== this.currentResolvedStyle) {
+      this.currentResolvedStyle = desiredStyle;
+      this.lastNoteIdx = 3;
+      this.nextPhraseTimer = Math.min(this.nextPhraseTimer, 1.4);
+    }
+
+    // River water murmur
     if (this.riverGain) {
       const dist = getRiverDistance(playerPos.x, playerPos.z);
       const halfW = getRiverWidth(playerPos.z) * 0.5;
@@ -369,6 +474,7 @@ export class AudioEngine {
       this.riverGain.gain.setTargetAtTime(targetRiver, now, 0.25);
     }
 
+    // Waterfall roar
     if (this.waterfallGain) {
       const distWf = Math.hypot(
         playerPos.x - WATERFALL_SPEC.poolCenter.x,
@@ -380,17 +486,31 @@ export class AudioEngine {
       this.waterfallGain.gain.setTargetAtTime(targetWf, now, 0.25);
     }
 
+    // Soft rain patter (gently low-passed and softer inside sheltered buildings)
+    if (this.rainGain && this.rainFilter) {
+      const shelterScale = sheltered ? 0.38 : 1.0;
+      this.rainGain.gain.setTargetAtTime(rain * 0.28 * shelterScale, now, 0.35);
+      this.rainFilter.frequency.setTargetAtTime(sheltered ? 760 : 1950, now, 0.35);
+    }
+
+    // Coastal sea surf rising smoothly as z approaches COAST_START_Z (390+)
+    if (this.surfGain) {
+      const coastProx = Math.max(0, Math.min(1, (playerPos.z - (COAST_START_Z - 75)) / 105));
+      const surfVol = coastProx * coastProx * 0.32;
+      this.surfGain.gain.setTargetAtTime(surfVol, now, 0.4);
+    }
+
+    // Valley breeze
     if (this.breezeGain) {
-      // Gentle breeze softens slightly at night
-      const targetBreeze = 0.16 - nf * 0.045;
+      const targetBreeze = (0.16 - nf * 0.045) * (sheltered ? 0.45 : 1.0);
       this.breezeGain.gain.setTargetAtTime(targetBreeze, now, 0.4);
     }
 
+    // Night crickets
     if (this.cricketGain) {
       const nightBed = nf > 0.35 ? Math.min(1, (nf - 0.35) / 0.45) : 0;
-      if (nightBed > 0.01) {
+      if (nightBed > 0.01 && rain < 0.55) {
         this.cricketPulseTimer += clampedDt * 2.9;
-        // Soft rhythmic cricket chirping pulses
         const wave = Math.sin(this.cricketPulseTimer * Math.PI * 2);
         const burst = Math.sin(this.cricketPulseTimer * 0.42);
         const chirp = wave > 0.3 && burst > -0.1 ? 1.0 : 0.08;
@@ -400,65 +520,104 @@ export class AudioEngine {
       }
     }
 
-    // Generative pentatonic pastoral soundtrack (spaced calm phrases with generous silence)
+    // Distant daytime bird chirps
+    if (nf < 0.35 && rain < 0.45 && !sheltered) {
+      this.nextBirdTimer -= clampedDt;
+      if (this.nextBirdTimer <= 0) {
+        this.playDistantBirdChirp(now);
+        this.nextBirdTimer = randomRange(5.2, 11.5);
+      }
+    }
+
+    // Regional generative pentatonic soundtrack
     this.nextPhraseTimer -= clampedDt;
     if (this.nextPhraseTimer <= 0) {
-      this.scheduleAmbientPhrase(nf);
-      this.nextPhraseTimer = nf > 0.5 ? randomRange(6.5, 11.5) : randomRange(4.8, 9.2);
+      this.scheduleAmbientPhrase(this.currentResolvedStyle, nf);
+      this.nextPhraseTimer = nf > 0.5 ? randomRange(6.2, 10.5) : randomRange(4.4, 8.6);
     }
   }
 
-  private scheduleAmbientPhrase(nightFactor: number): void {
+  private playDistantBirdChirp(now: number): void {
+    if (!this.ctx || !this.ambienceGain) return;
+    const base = randomRange(2150, 3250);
+    const t0 = now + 0.04;
+    this.playTone(t0, base, base * 1.24, 0.11, 0.032, 'sine', this.ambienceGain);
+    this.playTone(t0 + 0.14, base * 1.18, base * 0.94, 0.14, 0.028, 'sine', this.ambienceGain);
+    if (Math.random() < 0.45) {
+      this.playTone(t0 + 0.34, base * 1.06, base * 1.32, 0.1, 0.024, 'sine', this.ambienceGain);
+    }
+  }
+
+  private scheduleAmbientPhrase(style: ActiveMusicStyle, nightFactor: number): void {
     if (!this.ctx || !this.musicGain) return;
     const now = this.ctx.currentTime;
-    const roll = Math.random();
+    const scale = SCALES_HZ[style];
+    const oct = nightFactor > 0.65 ? 0.5 : 1.0;
 
-    if (roll < 0.68) {
-      // Plucked đàn tranh zither phrase (2..4 calm notes)
-      const count = 2 + Math.floor(Math.random() * 3);
+    if (style === 'dan_tranh_bac') {
+      // Bright flowing plucked zither phrase (Đàn Tranh Bắc Bộ)
+      const count = 3 + Math.floor(Math.random() * 2);
       let cursor = now + 0.05;
       for (let i = 0; i < count; i++) {
         const step = Math.floor(randomRange(-2, 3));
-        this.lastNoteIdx = Math.max(0, Math.min(PENTATONIC_HZ.length - 1, this.lastNoteIdx + step));
-        const freq = PENTATONIC_HZ[this.lastNoteIdx] * (nightFactor > 0.6 ? 0.5 : 1.0);
-        this.playZitherNote(freq, cursor, randomRange(1.8, 2.9), randomRange(0.16, 0.24));
-        cursor += randomRange(0.45, 0.95);
+        this.lastNoteIdx = Math.max(0, Math.min(scale.length - 1, this.lastNoteIdx + step));
+        this.playDanTranhNote(scale[this.lastNoteIdx] * oct, cursor, randomRange(1.9, 2.8), randomRange(0.15, 0.23));
+        cursor += randomRange(0.42, 0.88);
+      }
+    } else if (style === 'sao_truc_nui') {
+      // Airy breathy highland bamboo flute (Sáo Trúc Núi Rừng)
+      const idxA = Math.floor(randomRange(2, 7));
+      const idxB = Math.max(0, Math.min(scale.length - 1, idxA + (Math.random() < 0.5 ? -1 : 1)));
+      this.playSaoTrucNote(scale[idxA] * oct, now + 0.08, randomRange(2.3, 3.2), 0.13);
+      if (Math.random() < 0.78) {
+        this.playSaoTrucNote(scale[idxB] * oct, now + randomRange(1.9, 2.7), randomRange(2.0, 2.9), 0.105);
+      }
+    } else if (style === 'dan_nguyet_hue') {
+      // Mellow rounded moon lute (Đàn Nguyệt Cố Đô)
+      const count = 2 + Math.floor(Math.random() * 3);
+      let cursor = now + 0.06;
+      for (let i = 0; i < count; i++) {
+        const step = Math.floor(randomRange(-2, 2));
+        this.lastNoteIdx = Math.max(0, Math.min(scale.length - 1, this.lastNoteIdx + step));
+        this.playDanNguyetNote(scale[this.lastNoteIdx] * oct, cursor, randomRange(2.2, 3.3), randomRange(0.16, 0.24));
+        cursor += randomRange(0.75, 1.25);
       }
     } else {
-      // Airy bamboo flute (sáo trúc) lyrical pair
-      const idxA = Math.floor(randomRange(2, 7));
-      const idxB = Math.max(0, Math.min(PENTATONIC_HZ.length - 1, idxA + (Math.random() < 0.5 ? -1 : 1)));
-      this.playFluteNote(PENTATONIC_HZ[idxA], now + 0.08, randomRange(2.1, 3.0), 0.12);
-      if (Math.random() < 0.72) {
-        this.playFluteNote(PENTATONIC_HZ[idxB], now + randomRange(1.9, 2.6), randomRange(2.0, 2.8), 0.1);
+      // Soulful bent-note southern phrasing (Đờn Ca Tài Tử Nam Bộ)
+      const count = 2 + Math.floor(Math.random() * 2);
+      let cursor = now + 0.08;
+      for (let i = 0; i < count; i++) {
+        const idx = Math.max(1, Math.min(scale.length - 2, Math.floor(randomRange(1, scale.length - 2))));
+        const fromHz = scale[idx - (Math.random() < 0.5 ? 1 : 0)] * oct;
+        const toHz = scale[idx] * oct;
+        this.playDonCaBentNote(fromHz, toHz, cursor, randomRange(2.4, 3.4), randomRange(0.14, 0.21));
+        cursor += randomRange(0.95, 1.55);
       }
     }
   }
 
-  private playZitherNote(freq: number, startTime: number, dur: number, peakGain: number): void {
+  private playDanTranhNote(freq: number, startTime: number, dur: number, peakGain: number): void {
     if (!this.ctx || !this.musicGain) return;
     const ctx = this.ctx;
-
     const osc1 = ctx.createOscillator();
     osc1.type = 'triangle';
     osc1.frequency.setValueAtTime(freq, startTime);
-
     const osc2 = ctx.createOscillator();
     osc2.type = 'sine';
     osc2.frequency.setValueAtTime(freq * 2, startTime);
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(Math.min(2800, freq * 5.2), startTime);
-    filter.frequency.exponentialRampToValueAtTime(Math.max(520, freq * 1.4), startTime + dur * 0.75);
+    filter.frequency.setValueAtTime(Math.min(3100, freq * 5.6), startTime);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(540, freq * 1.4), startTime + dur * 0.72);
 
     const env = ctx.createGain();
     env.gain.setValueAtTime(0.0001, startTime);
-    env.gain.linearRampToValueAtTime(peakGain, startTime + 0.012);
+    env.gain.linearRampToValueAtTime(peakGain, startTime + 0.01);
     env.gain.exponentialRampToValueAtTime(0.0001, startTime + dur);
 
     const h2Gain = ctx.createGain();
-    h2Gain.gain.value = 0.25;
+    h2Gain.gain.value = 0.28;
 
     osc1.connect(filter);
     osc2.connect(h2Gain);
@@ -473,32 +632,113 @@ export class AudioEngine {
     osc2.stop(startTime + dur + 0.05);
   }
 
-  private playFluteNote(freq: number, startTime: number, dur: number, peakGain: number): void {
+  private playSaoTrucNote(freq: number, startTime: number, dur: number, peakGain: number): void {
     if (!this.ctx || !this.musicGain) return;
     const ctx = this.ctx;
-
     const osc = ctx.createOscillator();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(freq * 0.992, startTime);
-    osc.frequency.linearRampToValueAtTime(freq, startTime + 0.14);
+    osc.frequency.setValueAtTime(freq * 0.99, startTime);
+    osc.frequency.linearRampToValueAtTime(freq, startTime + 0.16);
 
-    // Subtle lyrical vibrato
     const vib = ctx.createOscillator();
-    vib.frequency.value = 4.9;
+    vib.frequency.value = 5.1;
     const vibGain = ctx.createGain();
     vibGain.gain.setValueAtTime(0, startTime);
-    vibGain.gain.linearRampToValueAtTime(freq * 0.0085, startTime + 0.55);
+    vibGain.gain.linearRampToValueAtTime(freq * 0.01, startTime + 0.55);
     vib.connect(vibGain);
     vibGain.connect(osc.frequency);
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.value = Math.min(2400, freq * 3.1);
+    filter.frequency.value = Math.min(2500, freq * 3.1);
 
     const env = ctx.createGain();
     env.gain.setValueAtTime(0.0001, startTime);
     env.gain.linearRampToValueAtTime(peakGain, startTime + 0.28);
     env.gain.setValueAtTime(peakGain * 0.88, startTime + dur * 0.6);
+    env.gain.exponentialRampToValueAtTime(0.0001, startTime + dur);
+
+    osc.connect(filter);
+    filter.connect(env);
+    env.connect(this.musicGain);
+    if (this.musicEchoSend) env.connect(this.musicEchoSend);
+
+    // Subtle breathy bamboo air puff
+    this.playFilteredNoise(startTime, 0.26, Math.min(2200, freq * 2.2), 2.5, 0.025, 'bandpass', this.musicGain);
+
+    osc.start(startTime);
+    vib.start(startTime);
+    osc.stop(startTime + dur + 0.06);
+    vib.stop(startTime + dur + 0.06);
+  }
+
+  private playDanNguyetNote(freq: number, startTime: number, dur: number, peakGain: number): void {
+    if (!this.ctx || !this.musicGain) return;
+    const ctx = this.ctx;
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, startTime);
+    const oscBody = ctx.createOscillator();
+    oscBody.type = 'triangle';
+    oscBody.frequency.setValueAtTime(freq * 1.003, startTime);
+
+    const bodyGain = ctx.createGain();
+    bodyGain.gain.value = 0.22;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(Math.min(1800, freq * 3.4), startTime);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(380, freq * 1.15), startTime + dur * 0.8);
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, startTime);
+    env.gain.linearRampToValueAtTime(peakGain, startTime + 0.022);
+    env.gain.exponentialRampToValueAtTime(0.0001, startTime + dur);
+
+    osc.connect(filter);
+    oscBody.connect(bodyGain);
+    bodyGain.connect(filter);
+    filter.connect(env);
+    env.connect(this.musicGain);
+    if (this.musicEchoSend) env.connect(this.musicEchoSend);
+
+    osc.start(startTime);
+    oscBody.start(startTime);
+    osc.stop(startTime + dur + 0.05);
+    oscBody.stop(startTime + dur + 0.05);
+  }
+
+  private playDonCaBentNote(
+    fromFreq: number,
+    toFreq: number,
+    startTime: number,
+    dur: number,
+    peakGain: number,
+  ): void {
+    if (!this.ctx || !this.musicGain) return;
+    const ctx = this.ctx;
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(fromFreq, startTime);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(80, toFreq), startTime + 0.34);
+
+    // Expressive southern vibrato ("nhấn nhá")
+    const vib = ctx.createOscillator();
+    vib.frequency.value = 4.2;
+    const vibGain = ctx.createGain();
+    vibGain.gain.setValueAtTime(0, startTime);
+    vibGain.gain.linearRampToValueAtTime(toFreq * 0.012, startTime + 0.65);
+    vib.connect(vibGain);
+    vibGain.connect(osc.frequency);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(Math.min(2000, toFreq * 3.8), startTime);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(420, toFreq * 1.25), startTime + dur);
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, startTime);
+    env.gain.linearRampToValueAtTime(peakGain, startTime + 0.035);
     env.gain.exponentialRampToValueAtTime(0.0001, startTime + dur);
 
     osc.connect(filter);
@@ -515,9 +755,8 @@ export class AudioEngine {
   playCue(cue: AudioCueName, surface?: SurfaceType, volumeScale = 1.0): void {
     if (this.disposed) return;
     if (!this.ctx || this.ctx.state !== 'running') return;
-    const resolvedCue: AudioCueName = surface && cue.startsWith('footstep_')
-      ? mapSurfaceToCue(surface)
-      : cue;
+    const resolvedCue: AudioCueName =
+      surface && cue.startsWith('footstep_') ? mapSurfaceToCue(surface) : cue;
 
     const now = this.ctx.currentTime;
     const vol = clamp01(volumeScale);
@@ -540,6 +779,55 @@ export class AudioEngine {
       case 'footstep_water':
         this.playFilteredNoise(now, 0.19, 1150 * randomRange(0.85, 1.2), 1.1, 0.17 * vol, 'bandpass', this.sfxGain);
         this.playTone(now, 520 * randomRange(0.9, 1.15), 320, 0.09, 0.05 * vol, 'sine', this.sfxGain);
+        break;
+      case 'rain_step':
+        this.playFilteredNoise(now, 0.12, 1650 * randomRange(0.9, 1.15), 1.3, 0.15 * vol, 'bandpass', this.sfxGain);
+        this.playTone(now, 320 * randomRange(0.92, 1.1), 180, 0.05, 0.05 * vol, 'sine', this.sfxGain);
+        break;
+      case 'horse_hoof':
+        this.playTone(now, 210 * randomRange(0.92, 1.1), 95, 0.055, 0.18 * vol, 'triangle', this.sfxGain);
+        this.playFilteredNoise(now, 0.04, 620, 1.3, 0.11 * vol, 'bandpass', this.sfxGain);
+        this.playTone(now + 0.085, 255 * randomRange(0.92, 1.08), 115, 0.05, 0.13 * vol, 'triangle', this.sfxGain);
+        break;
+      case 'oar_splash':
+        this.playFilteredNoise(now, 0.28, 920 * randomRange(0.88, 1.14), 0.75, 0.16 * vol, 'bandpass', this.sfxGain);
+        this.playFilteredNoise(now + 0.07, 0.22, 1550 * randomRange(0.9, 1.15), 1.1, 0.09 * vol, 'bandpass', this.sfxGain);
+        break;
+      case 'sail_wind':
+        this.playFilteredNoise(now, 0.78, 560 * randomRange(0.88, 1.12), 0.55, 0.18 * vol, 'lowpass', this.sfxGain);
+        break;
+      case 'swim_splash':
+        this.playFilteredNoise(now, 0.3, 1080 * randomRange(0.9, 1.12), 0.85, 0.17 * vol, 'bandpass', this.sfxGain);
+        this.playTone(now + 0.04, 380 * randomRange(0.9, 1.1), 260, 0.12, 0.05 * vol, 'sine', this.sfxGain);
+        break;
+      case 'coin_clink':
+        this.playTone(now, 1568 * randomRange(0.98, 1.02), 1568, 0.22, 0.13 * vol, 'sine', this.sfxGain);
+        this.playTone(now + 0.055, 2349 * randomRange(0.98, 1.02), 2349, 0.32, 0.11 * vol, 'triangle', this.sfxGain);
+        break;
+      case 'cook_sizzle':
+        this.playFilteredNoise(now, 0.65, 3100, 0.7, 0.14 * vol, 'highpass', this.sfxGain);
+        this.playTone(now + 0.15, 480, 620, 0.08, 0.06 * vol, 'sine', this.sfxGain);
+        break;
+      case 'dice_roll':
+        for (let i = 0; i < 4; i++) {
+          const t = now + i * randomRange(0.055, 0.095);
+          this.playTone(t, randomRange(780, 1280), 420, 0.038, (0.14 - i * 0.02) * vol, 'square', this.sfxGain);
+        }
+        break;
+      case 'fortune_shake':
+        for (let i = 0; i < 5; i++) {
+          const t = now + i * 0.085;
+          this.playFilteredNoise(t, 0.055, randomRange(1100, 1650), 2.2, 0.13 * vol, 'bandpass', this.sfxGain);
+        }
+        this.playTone(now + 0.48, 880, 880, 0.5, 0.11 * vol, 'sine', this.sfxGain);
+        break;
+      case 'swing_whoosh':
+        this.playFilteredNoise(now, 0.42, 620, 0.6, 0.15 * vol, 'bandpass', this.sfxGain);
+        this.playTone(now, 240, 420, 0.22, 0.04 * vol, 'sine', this.sfxGain);
+        break;
+      case 'sketch_pencil':
+        this.playFilteredNoise(now, 0.14, 3400, 1.5, 0.1 * vol, 'bandpass', this.sfxGain);
+        this.playFilteredNoise(now + 0.18, 0.18, 3100, 1.5, 0.09 * vol, 'bandpass', this.sfxGain);
         break;
       case 'bell_toll':
         this.playBronzeBell(now, vol);
@@ -611,16 +899,14 @@ export class AudioEngine {
 
   private playFestivalDrum(now: number, vol: number): void {
     if (!this.ctx || !this.sfxGain) return;
-    // Deep warm resonant body (Trống hội Chợ Phiên)
     this.playTone(now, 118 * randomRange(0.97, 1.03), 56, 0.58, 0.34 * vol, 'sine', this.sfxGain);
     this.playTone(now, 182 * randomRange(0.96, 1.04), 96, 0.28, 0.16 * vol, 'triangle', this.sfxGain);
-    // Soft leather mallet attack
     this.playFilteredNoise(now, 0.065, 340, 0.9, 0.19 * vol, 'lowpass', this.sfxGain);
   }
 
   private playSingingBowl(now: number, vol: number): void {
     if (!this.ctx || !this.sfxGain) return;
-    const base = 329.63; // E4 serene meditation bowl
+    const base = 329.63;
     const partials: Array<{ ratio: number; gain: number; decay: number }> = [
       { ratio: 1.0, gain: 0.2, decay: 3.6 },
       { ratio: 2.71, gain: 0.085, decay: 2.4 },
@@ -645,7 +931,7 @@ export class AudioEngine {
 
   private playBronzeBell(now: number, vol: number): void {
     if (!this.ctx || !this.sfxGain) return;
-    const base = 174.61; // Deep warm temple bell fundamental
+    const base = 174.61;
     const partials: Array<{ ratio: number; gain: number; decay: number }> = [
       { ratio: 1.0, gain: 0.36, decay: 5.5 },
       { ratio: 2.0, gain: 0.18, decay: 4.2 },
@@ -653,7 +939,6 @@ export class AudioEngine {
       { ratio: 3.0, gain: 0.09, decay: 2.8 },
       { ratio: 4.07, gain: 0.07, decay: 2.0 },
     ];
-    // Wooden striker thud
     this.playTone(now, 145, 58, 0.14, 0.25 * vol, 'sine', this.sfxGain);
 
     for (const p of partials) {

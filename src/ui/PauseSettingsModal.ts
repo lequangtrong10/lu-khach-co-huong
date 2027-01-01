@@ -1,5 +1,5 @@
 import type { GameStateStore } from '../state/GameState';
-import type { AudioSettings, GameStateSnapshot } from '../types';
+import type { AudioSettings, CalendarWeatherState, GameStateSnapshot } from '../types';
 
 export interface PauseSettingsCallbacks {
   onResume: () => void;
@@ -7,7 +7,22 @@ export interface PauseSettingsCallbacks {
   onExportSave: () => void;
   onImportSave: (rawJson: string) => void;
   onResetGame: () => void;
+  onSetWeatherMood?: (partial: Partial<CalendarWeatherState>) => void;
 }
+
+const WEATHER_MOOD_PRESETS: ReadonlyArray<{
+  id: string;
+  label: string;
+  sub: string;
+  patch: Partial<CalendarWeatherState>;
+}> = [
+  { id: 'sunny', label: 'Nắng ấm', sub: 'Xuân quang', patch: { season: 'spring', weather: 'sunny', festival: 'none' } },
+  { id: 'rain', label: 'Mưa rào', sub: 'Hạ mát', patch: { season: 'summer', weather: 'rain', festival: 'none' } },
+  { id: 'flood', label: 'Nước nổi', sub: 'Mùa sông dâng', patch: { season: 'autumn', weather: 'flood', festival: 'none' } },
+  { id: 'harvest', label: 'Mùa gặt', sub: 'Lúa chín vàng', patch: { season: 'autumn', weather: 'harvest', festival: 'none' } },
+  { id: 'tet', label: 'Tết', sub: 'Mùng 1 tháng Giêng', patch: { lunarDay: 1, lunarMonth: 1, season: 'spring', weather: 'sunny', festival: 'tet' } },
+  { id: 'ram', label: 'Rằm T.7', sub: 'Đêm hoa đăng', patch: { lunarDay: 15, lunarMonth: 7, season: 'autumn', weather: 'sunny', festival: 'ram_thang_bay' } },
+];
 
 const TIME_PRESETS = [
   { label: 'Bình minh', timeText: '06:00', hour: 6.0 },
@@ -30,17 +45,20 @@ const CONTROL_ITEMS: ReadonlyArray<{ key: string; label: string; wide?: boolean 
   { key: 'WASD', label: 'Di chuyển' },
   { key: 'Shift', label: 'Chạy nhẹ' },
   { key: 'Space', label: 'Nhảy' },
-  { key: 'Q / Z', label: 'Xoay góc nhìn' },
+  { key: '1–5', label: 'Đổi phương tiện (Bộ/Ngựa/Xe/Đò/Thuyền)' },
+  { key: 'B', label: 'Lên / xuống thuyền nhanh' },
+  { key: 'K', label: 'Ký họa phong cảnh' },
   { key: 'Ctrl', label: 'Khóa / mở chuột xoay tự do' },
   { key: 'V', label: 'Đổi góc nhìn thứ 1 / thứ 3' },
+  { key: 'Q / Z', label: 'Xoay góc nhìn' },
   { key: 'R', label: 'Nghỉ ngơi' },
   { key: 'M', label: 'Bản đồ' },
-  { key: 'J', label: 'Nhật ký' },
+  { key: 'J', label: 'Sổ tay Dư Địa Chí' },
   { key: 'P', label: 'Chụp ảnh' },
   { key: 'Esc', label: 'Tạm nghỉ / Đóng' },
   {
     key: 'E',
-    label: 'Tương tác: trò chuyện, ngồi bồ đoàn / ghế, thỉnh chuông, thắp hương, đánh trống, cầu ước, đọc thơ',
+    label: 'Tương tác: trò chuyện, chợ phiên, nấu ăn, xin xăm, đánh đu, thả đèn, ngồi nghỉ, thỉnh chuông',
     wide: true,
   },
 ];
@@ -51,6 +69,8 @@ export class PauseSettingsModal {
   private readonly callbacks: PauseSettingsCallbacks;
 
   private readonly pauseTimeCheckbox: HTMLInputElement;
+  private readonly weatherAutoCheckbox: HTMLInputElement;
+  private readonly moodButtons = new Map<string, HTMLButtonElement>();
   private readonly muteCheckbox: HTMLInputElement;
   private readonly sliderInputs = new Map<SliderKey, HTMLInputElement>();
   private readonly sliderValues = new Map<SliderKey, HTMLElement>();
@@ -160,6 +180,55 @@ export class PauseSettingsModal {
       presetsGrid.appendChild(btn);
     }
     timeSec.append(timeTitle, presetsGrid);
+
+    // 1b. Season / Weather / Festival Mood Section
+    const moodSec = document.createElement('section');
+    moodSec.className = 'lk-settings-section';
+    const moodTitle = document.createElement('h3');
+    moodTitle.className = 'lk-section-title';
+    const moodTitleText = document.createElement('span');
+    moodTitleText.textContent = 'Mùa, Thời tiết & Lễ hội';
+
+    const autoWeatherLabel = document.createElement('label');
+    autoWeatherLabel.className = 'lk-checkbox-label';
+    this.weatherAutoCheckbox = document.createElement('input');
+    this.weatherAutoCheckbox.type = 'checkbox';
+    this.weatherAutoCheckbox.id = 'chk-weather-auto';
+    this.weatherAutoCheckbox.addEventListener('change', () => {
+      const patch = { autoCycle: this.weatherAutoCheckbox.checked };
+      if (this.callbacks.onSetWeatherMood) {
+        this.callbacks.onSetWeatherMood(patch);
+      } else {
+        this.store.setCalendarState(patch);
+      }
+    });
+    autoWeatherLabel.append(this.weatherAutoCheckbox, document.createTextNode('Tự chuyển mùa'));
+    moodTitle.append(moodTitleText, autoWeatherLabel);
+
+    const moodGrid = document.createElement('div');
+    moodGrid.className = 'lk-mood-presets';
+    for (const preset of WEATHER_MOOD_PRESETS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'lk-time-btn lk-mood-btn';
+      btn.dataset.mood = preset.id;
+      const lbl = document.createElement('strong');
+      lbl.textContent = preset.label;
+      const sub = document.createElement('span');
+      sub.textContent = preset.sub;
+      btn.append(lbl, sub);
+      btn.addEventListener('click', () => {
+        const patch: Partial<CalendarWeatherState> = { ...preset.patch, autoCycle: false };
+        if (this.callbacks.onSetWeatherMood) {
+          this.callbacks.onSetWeatherMood(patch);
+        } else {
+          this.store.setCalendarState(patch);
+        }
+      });
+      this.moodButtons.set(preset.id, btn);
+      moodGrid.appendChild(btn);
+    }
+    moodSec.append(moodTitle, moodGrid);
 
     // 2. Audio Section
     const audioSec = document.createElement('section');
@@ -332,7 +401,7 @@ export class PauseSettingsModal {
     }
     ctrlSec.append(ctrlTitle, ctrlGrid);
 
-    body.append(timeSec, audioSec, saveSec, ctrlSec);
+    body.append(timeSec, moodSec, audioSec, saveSec, ctrlSec);
     panel.append(header, body);
     this.root.appendChild(panel);
   }
@@ -357,6 +426,16 @@ export class PauseSettingsModal {
 
   syncFromSnapshot(snapshot: GameStateSnapshot): void {
     this.pauseTimeCheckbox.checked = snapshot.time.paused;
+    this.weatherAutoCheckbox.checked = snapshot.calendarWeather.autoCycle;
+    const activeMood =
+      snapshot.festival === 'tet'
+        ? 'tet'
+        : snapshot.festival === 'ram_thang_bay'
+          ? 'ram'
+          : snapshot.weather;
+    for (const [id, btn] of this.moodButtons.entries()) {
+      btn.classList.toggle('is-active', id === activeMood);
+    }
     this.muteCheckbox.checked = snapshot.audio.muted;
     for (const item of AUDIO_SLIDERS) {
       const pct = Math.round(snapshot.audio[item.key] * 100);

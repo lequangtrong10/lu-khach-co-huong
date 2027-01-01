@@ -1,29 +1,51 @@
 import {
+  ALL_FESTIVAL_KINDS,
+  ALL_GEAR_IDS,
   ALL_LANDMARK_IDS,
+  ALL_MUSIC_STYLES,
   ALL_QUEST_IDS,
+  ALL_RECIPE_IDS,
+  ALL_SEASON_IDS,
+  ALL_TRADE_GOOD_IDS,
+  ALL_VEHICLE_MODES,
+  ALL_WEATHER_KINDS,
   type AudioSettings,
   type CameraViewMode,
+  type FestivalKind,
+  type GearId,
   type LandmarkId,
+  type LanternWishEntry,
   type QuestId,
   type QuestObjective,
   type QuestProgress,
   type QuestStatus,
+  type RecipeId,
+  type RegionalMusicStyle,
   type SaveData,
   type SaveDataV1,
   type SaveDataV2,
+  type SaveDataV3,
+  type SeasonId,
+  type TradeGoodId,
   type Vec3,
+  type VehicleMode,
+  type WeatherKind,
 } from '../types';
+import { clampToPlayableWorld, getWalkableHeight } from '../world/TerrainHeight';
 import {
   DEFAULT_AUDIO_SETTINGS,
   INITIAL_HOUR,
   INITIAL_PLAYER_SPAWN,
   INITIAL_PLAYER_YAW,
+  STARTER_COINS,
+  STARTER_STAMINA,
+  STARTER_UNLOCKED_VEHICLES,
   normalizeHour,
 } from './GameState';
 
 export const SAVE_STORAGE_KEY = 'lu_khach_co_huong_save';
 export const SAVE_BACKUP_KEY = 'lu_khach_co_huong_save_bak';
-export const CURRENT_SAVE_VERSION = 2;
+export const CURRENT_SAVE_VERSION = 3;
 
 export interface KeyValueStorage {
   getItem(key: string): string | null;
@@ -38,7 +60,7 @@ export interface SaveResult {
 
 export interface LoadResult {
   ok: boolean;
-  data: SaveDataV2 | null;
+  data: SaveDataV3 | null;
   source: 'primary' | 'backup' | 'import' | 'none';
   usedBackup: boolean;
   error?: string;
@@ -70,9 +92,92 @@ const MIGRATIONS: Record<number, MigrationFn> = {
       seatsRestedCount: nonNegativeInt(raw.seatsRestedCount, 0),
     };
   },
+
+  // v2 -> v3 (Expansion 3.0: Thiên Lý Việt Nam)
+  2: (raw) => {
+    const existingQuests = isPlainRecord(raw.quests) ? { ...raw.quests } : {};
+    for (const qId of ALL_QUEST_IDS) {
+      if (!isPlainRecord(existingQuests[qId])) {
+        existingQuests[qId] = { id: qId, status: 'available', objectives: [] };
+      }
+    }
+
+    // Translate legacy v1/v2 coordinates near old Làng An Yên (0, 0) smoothly to new Làng An Yên (0, -240)
+    // and ensure coordinates remain grounded inside valid playable bounds.
+    let migratedPos = raw.playerPos;
+    if (isPlainRecord(raw.playerPos)) {
+      const px = finiteNumber(raw.playerPos.x, INITIAL_PLAYER_SPAWN.x);
+      const pz = finiteNumber(raw.playerPos.z, INITIAL_PLAYER_SPAWN.z);
+      if (Math.hypot(px, pz) < 48) {
+        const clamped = clampToPlayableWorld(px, pz - 240);
+        migratedPos = {
+          x: clamped.x,
+          y: getWalkableHeight(clamped.x, clamped.z),
+          z: clamped.z,
+        };
+      } else {
+        const clamped = clampToPlayableWorld(px, pz);
+        migratedPos = {
+          x: clamped.x,
+          y: getWalkableHeight(clamped.x, clamped.z),
+          z: clamped.z,
+        };
+      }
+    }
+
+    return {
+      ...raw,
+      version: 3,
+      playerPos: migratedPos,
+      quests: existingQuests,
+      coins: nonNegativeInt(raw.coins, STARTER_COINS),
+      stamina: Math.max(0, Math.min(100, finiteNumber(raw.stamina, STARTER_STAMINA))),
+      vehicleMode: sanitizeVehicleMode(raw.vehicleMode),
+      unlockedVehicles: Array.isArray(raw.unlockedVehicles)
+        ? raw.unlockedVehicles
+        : [...STARTER_UNLOCKED_VEHICLES],
+      ownedGear: Array.isArray(raw.ownedGear) ? raw.ownedGear : [],
+      inventoryGoods: isPlainRecord(raw.inventoryGoods) ? raw.inventoryGoods : {},
+      inventoryDishes: isPlainRecord(raw.inventoryDishes) ? raw.inventoryDishes : {},
+      sketchedLandmarks: Array.isArray(raw.sketchedLandmarks)
+        ? raw.sketchedLandmarks
+        : [],
+      collectedCaDaoIds: Array.isArray(raw.collectedCaDaoIds)
+        ? raw.collectedCaDaoIds
+        : [],
+      lastFortuneSlipId:
+        typeof raw.lastFortuneSlipId === 'string' ? raw.lastFortuneSlipId : null,
+      lastFortuneDay:
+        typeof raw.lastFortuneDay === 'number' && Number.isFinite(raw.lastFortuneDay)
+          ? Math.max(1, Math.min(30, Math.floor(raw.lastFortuneDay)))
+          : null,
+      lunarDay: Math.max(1, Math.min(30, nonNegativeInt(raw.lunarDay, 1) || 1)),
+      lunarMonth: Math.max(1, Math.min(12, nonNegativeInt(raw.lunarMonth, 1) || 1)),
+      season: sanitizeSeason(raw.season),
+      weather: sanitizeWeather(raw.weather),
+      festival: sanitizeFestival(raw.festival),
+      weatherAutoCycle:
+        typeof raw.weatherAutoCycle === 'boolean' ? raw.weatherAutoCycle : true,
+      musicStyle: sanitizeMusicStyle(raw.musicStyle),
+      wishesLaunched: Array.isArray(raw.wishesLaunched) ? raw.wishesLaunched : [],
+      minigamesPlayedCount: nonNegativeInt(raw.minigamesPlayedCount, 0),
+      mealsCookedCount: nonNegativeInt(raw.mealsCookedCount, 0),
+      tradesCompletedCount: nonNegativeInt(raw.tradesCompletedCount, 0),
+      dishesSharedCount: nonNegativeInt(raw.dishesSharedCount, 0),
+      relicsFoundCount: nonNegativeInt(raw.relicsFoundCount, 0),
+    };
+  },
 };
 
 const VALID_LANDMARKS = new Set<string>(ALL_LANDMARK_IDS);
+const VALID_VEHICLES = new Set<string>(ALL_VEHICLE_MODES);
+const VALID_GEAR = new Set<string>(ALL_GEAR_IDS);
+const VALID_TRADE_GOODS = new Set<string>(ALL_TRADE_GOOD_IDS);
+const VALID_RECIPES = new Set<string>(ALL_RECIPE_IDS);
+const VALID_SEASONS = new Set<string>(ALL_SEASON_IDS);
+const VALID_WEATHERS = new Set<string>(ALL_WEATHER_KINDS);
+const VALID_FESTIVALS = new Set<string>(ALL_FESTIVAL_KINDS);
+const VALID_MUSIC_STYLES = new Set<string>(ALL_MUSIC_STYLES);
 const VALID_QUEST_STATUSES = new Set<QuestStatus>([
   'available',
   'active',
@@ -102,6 +207,36 @@ function sanitizeCameraMode(val: unknown): CameraViewMode {
   return val === 'first_person' ? 'first_person' : 'third_person';
 }
 
+function sanitizeVehicleMode(val: unknown): VehicleMode {
+  return typeof val === 'string' && VALID_VEHICLES.has(val)
+    ? (val as VehicleMode)
+    : 'foot';
+}
+
+function sanitizeSeason(val: unknown): SeasonId {
+  return typeof val === 'string' && VALID_SEASONS.has(val)
+    ? (val as SeasonId)
+    : 'spring';
+}
+
+function sanitizeWeather(val: unknown): WeatherKind {
+  return typeof val === 'string' && VALID_WEATHERS.has(val)
+    ? (val as WeatherKind)
+    : 'sunny';
+}
+
+function sanitizeFestival(val: unknown): FestivalKind {
+  return typeof val === 'string' && VALID_FESTIVALS.has(val)
+    ? (val as FestivalKind)
+    : 'none';
+}
+
+function sanitizeMusicStyle(val: unknown): RegionalMusicStyle {
+  return typeof val === 'string' && VALID_MUSIC_STYLES.has(val)
+    ? (val as RegionalMusicStyle)
+    : 'auto';
+}
+
 function sanitizeVec3(val: unknown, fallback: Vec3): Vec3 {
   if (!isPlainRecord(val)) return { ...fallback };
   const x = val.x;
@@ -115,7 +250,8 @@ function sanitizeVec3(val: unknown, fallback: Vec3): Vec3 {
     typeof z === 'number' &&
     Number.isFinite(z)
   ) {
-    return { x, y, z };
+    const clamped = clampToPlayableWorld(x, z);
+    return { x: clamped.x, y, z: clamped.z };
   }
   return { ...fallback };
 }
@@ -131,14 +267,60 @@ function sanitizeStringArray(val: unknown): string[] {
   return Array.from(seen);
 }
 
-function sanitizeLandmarks(val: unknown): LandmarkId[] {
+function sanitizeLandmarks(val: unknown, requireOrigin = true): LandmarkId[] {
   const list = sanitizeStringArray(val).filter((id): id is LandmarkId =>
     VALID_LANDMARKS.has(id),
   );
-  if (!list.includes('lang_an_yen')) {
+  if (requireOrigin && !list.includes('lang_an_yen')) {
     list.unshift('lang_an_yen');
   }
   return list;
+}
+
+function sanitizeUnlockedVehicles(val: unknown): VehicleMode[] {
+  const list = sanitizeStringArray(val).filter((id): id is VehicleMode =>
+    VALID_VEHICLES.has(id),
+  );
+  const set = new Set<VehicleMode>(list);
+  set.add('foot');
+  if (set.size === 1) {
+    for (const v of STARTER_UNLOCKED_VEHICLES) set.add(v);
+  }
+  return Array.from(set);
+}
+
+function sanitizeGear(val: unknown): GearId[] {
+  return sanitizeStringArray(val).filter((id): id is GearId => VALID_GEAR.has(id));
+}
+
+function sanitizeCountRecord<TKey extends string>(
+  val: unknown,
+  validSet: ReadonlySet<string>,
+): Partial<Record<TKey, number>> {
+  if (!isPlainRecord(val)) return {};
+  const out: Partial<Record<TKey, number>> = {};
+  for (const [k, v] of Object.entries(val)) {
+    if (!validSet.has(k)) continue;
+    const count = nonNegativeInt(v, 0);
+    if (count > 0) {
+      out[k as TKey] = count;
+    }
+  }
+  return out;
+}
+
+function sanitizeWishesLaunched(val: unknown): LanternWishEntry[] {
+  if (!Array.isArray(val)) return [];
+  const out: LanternWishEntry[] = [];
+  for (const item of val) {
+    if (!isPlainRecord(item)) continue;
+    if (typeof item.text !== 'string' || item.text.trim().length === 0) continue;
+    out.push({
+      text: item.text.trim().slice(0, 120),
+      createdAt: finiteNumber(item.createdAt, Date.now()),
+    });
+  }
+  return out;
 }
 
 function sanitizeAudio(val: unknown): AudioSettings {
@@ -221,7 +403,7 @@ function sanitizeDialogueVars(
 
 export interface ValidationOutcome {
   ok: boolean;
-  data: SaveDataV2 | null;
+  data: SaveDataV3 | null;
   error?: string;
   futureVersion?: number;
 }
@@ -265,8 +447,14 @@ export function validateAndMigrateSave(raw: unknown): ValidationOutcome {
     return { ok: false, data: null, error: 'Thiếu tọa độ nhân vật trong tệp lưu.' };
   }
 
-  const data: SaveDataV2 = {
-    version: 2,
+  const unlockedVehicles = sanitizeUnlockedVehicles(current.unlockedVehicles);
+  const requestedVehicle = sanitizeVehicleMode(current.vehicleMode);
+  const vehicleMode: VehicleMode = unlockedVehicles.includes(requestedVehicle)
+    ? requestedVehicle
+    : 'foot';
+
+  const data: SaveDataV3 = {
+    version: 3,
     savedAt:
       typeof current.savedAt === 'string' && current.savedAt.length > 0
         ? current.savedAt
@@ -274,7 +462,7 @@ export function validateAndMigrateSave(raw: unknown): ValidationOutcome {
     playerPos: sanitizeVec3(current.playerPos, INITIAL_PLAYER_SPAWN),
     playerYaw: finiteNumber(current.playerYaw, INITIAL_PLAYER_YAW),
     hour: normalizeHour(finiteNumber(current.hour, INITIAL_HOUR)),
-    discoveredLandmarks: sanitizeLandmarks(current.discoveredLandmarks),
+    discoveredLandmarks: sanitizeLandmarks(current.discoveredLandmarks, true),
     collectedIds: sanitizeStringArray(current.collectedIds),
     litLanternIds: sanitizeStringArray(current.litLanternIds),
     bellRungCount: nonNegativeInt(current.bellRungCount, 0),
@@ -291,6 +479,43 @@ export function validateAndMigrateSave(raw: unknown): ValidationOutcome {
     wishesMadeCount: nonNegativeInt(current.wishesMadeCount, 0),
     poemsReadCount: nonNegativeInt(current.poemsReadCount, 0),
     seatsRestedCount: nonNegativeInt(current.seatsRestedCount, 0),
+    coins: nonNegativeInt(current.coins, STARTER_COINS),
+    stamina: Math.max(0, Math.min(100, finiteNumber(current.stamina, STARTER_STAMINA))),
+    vehicleMode,
+    unlockedVehicles,
+    ownedGear: sanitizeGear(current.ownedGear),
+    inventoryGoods: sanitizeCountRecord<TradeGoodId>(
+      current.inventoryGoods,
+      VALID_TRADE_GOODS,
+    ),
+    inventoryDishes: sanitizeCountRecord<RecipeId>(
+      current.inventoryDishes,
+      VALID_RECIPES,
+    ),
+    sketchedLandmarks: sanitizeLandmarks(current.sketchedLandmarks, false),
+    collectedCaDaoIds: sanitizeStringArray(current.collectedCaDaoIds),
+    lastFortuneSlipId:
+      typeof current.lastFortuneSlipId === 'string' && current.lastFortuneSlipId.length > 0
+        ? current.lastFortuneSlipId
+        : null,
+    lastFortuneDay:
+      typeof current.lastFortuneDay === 'number' && Number.isFinite(current.lastFortuneDay)
+        ? Math.max(1, Math.min(30, Math.floor(current.lastFortuneDay)))
+        : null,
+    lunarDay: Math.max(1, Math.min(30, nonNegativeInt(current.lunarDay, 1) || 1)),
+    lunarMonth: Math.max(1, Math.min(12, nonNegativeInt(current.lunarMonth, 1) || 1)),
+    season: sanitizeSeason(current.season),
+    weather: sanitizeWeather(current.weather),
+    festival: sanitizeFestival(current.festival),
+    weatherAutoCycle:
+      typeof current.weatherAutoCycle === 'boolean' ? current.weatherAutoCycle : true,
+    musicStyle: sanitizeMusicStyle(current.musicStyle),
+    wishesLaunched: sanitizeWishesLaunched(current.wishesLaunched),
+    minigamesPlayedCount: nonNegativeInt(current.minigamesPlayedCount, 0),
+    mealsCookedCount: nonNegativeInt(current.mealsCookedCount, 0),
+    tradesCompletedCount: nonNegativeInt(current.tradesCompletedCount, 0),
+    dishesSharedCount: nonNegativeInt(current.dishesSharedCount, 0),
+    relicsFoundCount: nonNegativeInt(current.relicsFoundCount, 0),
   };
 
   return { ok: true, data };
@@ -370,7 +595,7 @@ export class SaveSystem {
     this.backupKey = backupKey;
   }
 
-  save(data: SaveDataV1 | SaveDataV2): SaveResult {
+  save(data: SaveDataV1 | SaveDataV2 | SaveDataV3): SaveResult {
     const validated = validateAndMigrateSave(data);
     if (!validated.ok || !validated.data) {
       return { ok: false, error: validated.error ?? 'Dữ liệu lưu không hợp lệ.' };
@@ -479,7 +704,7 @@ export class SaveSystem {
             source: 'backup',
             usedBackup: true,
             error: primaryError
-              ? `Bản lưu chính bị lỗi, đã khôi phục từ bản sao lưu.`
+              ? 'Bản lưu chính bị lỗi, đã khôi phục từ bản sao lưu.'
               : undefined,
           };
         }

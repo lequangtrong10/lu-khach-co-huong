@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { TimeOfDayState, Vec3 } from '../types';
+import type { CalendarWeatherState, TimeOfDayState, Vec3 } from '../types';
 
 interface PaletteStop {
   hour: number;
@@ -26,7 +26,7 @@ const PALETTE_STOPS: PaletteStop[] = [
     mid: new THREE.Color('#132544'),
     horizon: new THREE.Color('#213654'),
     fog: new THREE.Color('#182a45'),
-    fogDensity: 0.0038,
+    fogDensity: 0.0028,
     sunColor: new THREE.Color('#ffbe88'),
     sunIntensity: 0.0,
     hemiSky: new THREE.Color('#4a6696'),
@@ -43,7 +43,7 @@ const PALETTE_STOPS: PaletteStop[] = [
     mid: new THREE.Color('#4e476e'),
     horizon: new THREE.Color('#cf8a72'),
     fog: new THREE.Color('#8e6e72'),
-    fogDensity: 0.0039,
+    fogDensity: 0.0027,
     sunColor: new THREE.Color('#ffa870'),
     sunIntensity: 0.55,
     hemiSky: new THREE.Color('#897ea0'),
@@ -60,7 +60,7 @@ const PALETTE_STOPS: PaletteStop[] = [
     mid: new THREE.Color('#89b1cc'),
     horizon: new THREE.Color('#f7cea1'),
     fog: new THREE.Color('#ebd2b8'),
-    fogDensity: 0.0034,
+    fogDensity: 0.0024,
     sunColor: new THREE.Color('#ffd39b'),
     sunIntensity: 2.15,
     hemiSky: new THREE.Color('#ffd9b8'),
@@ -73,11 +73,11 @@ const PALETTE_STOPS: PaletteStop[] = [
   },
   {
     hour: 10.0,
-    zenith: new THREE.Color('#4d8ec4'),
+    zenith: new THREE.Color('#4a8ec6'),
     mid: new THREE.Color('#8ec3e2'),
     horizon: new THREE.Color('#e6eedf'),
     fog: new THREE.Color('#dce8df'),
-    fogDensity: 0.0028,
+    fogDensity: 0.0020,
     sunColor: new THREE.Color('#fff1d4'),
     sunIntensity: 2.65,
     hemiSky: new THREE.Color('#cbe6ff'),
@@ -90,11 +90,11 @@ const PALETTE_STOPS: PaletteStop[] = [
   },
   {
     hour: 14.5,
-    zenith: new THREE.Color('#4f8ec2'),
+    zenith: new THREE.Color('#4c8ec2'),
     mid: new THREE.Color('#95c6de'),
     horizon: new THREE.Color('#f0ead5'),
     fog: new THREE.Color('#e2e4d5'),
-    fogDensity: 0.0029,
+    fogDensity: 0.0021,
     sunColor: new THREE.Color('#ffe9c2'),
     sunIntensity: 2.55,
     hemiSky: new THREE.Color('#cce4ff'),
@@ -111,7 +111,7 @@ const PALETTE_STOPS: PaletteStop[] = [
     mid: new THREE.Color('#ad7a74'),
     horizon: new THREE.Color('#f4a96e'),
     fog: new THREE.Color('#d9a47e'),
-    fogDensity: 0.0034,
+    fogDensity: 0.0024,
     sunColor: new THREE.Color('#ffb26b'),
     sunIntensity: 2.1,
     hemiSky: new THREE.Color('#f2b48a'),
@@ -128,7 +128,7 @@ const PALETTE_STOPS: PaletteStop[] = [
     mid: new THREE.Color('#3e3e66'),
     horizon: new THREE.Color('#c27163'),
     fog: new THREE.Color('#584b62'),
-    fogDensity: 0.0038,
+    fogDensity: 0.0027,
     sunColor: new THREE.Color('#ff8f5c'),
     sunIntensity: 0.35,
     hemiSky: new THREE.Color('#6671a0'),
@@ -145,7 +145,7 @@ const PALETTE_STOPS: PaletteStop[] = [
     mid: new THREE.Color('#162848'),
     horizon: new THREE.Color('#233856'),
     fog: new THREE.Color('#182a45'),
-    fogDensity: 0.0038,
+    fogDensity: 0.0028,
     sunColor: new THREE.Color('#ffbe88'),
     sunIntensity: 0.0,
     hemiSky: new THREE.Color('#4a6696'),
@@ -162,7 +162,7 @@ const PALETTE_STOPS: PaletteStop[] = [
     mid: new THREE.Color('#132544'),
     horizon: new THREE.Color('#213654'),
     fog: new THREE.Color('#182a45'),
-    fogDensity: 0.0038,
+    fogDensity: 0.0028,
     sunColor: new THREE.Color('#ffbe88'),
     sunIntensity: 0.0,
     hemiSky: new THREE.Color('#4a6696'),
@@ -197,6 +197,11 @@ interface ButterflyItem {
   flapSpeed: number;
 }
 
+const RAIN_STREAK_COUNT = 1200;
+const RAIN_BOX_XZ = 46;
+const RAIN_BOX_Y = 24;
+const TET_PETAL_COUNT = 160;
+
 function seeded(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
@@ -206,6 +211,26 @@ function seeded(seed: number): () => number {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+function makeSoftDotTexture(inner: string, mid: string): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const grad = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+    grad.addColorStop(0, inner);
+    grad.addColorStop(0.42, mid);
+    grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
 }
 
 export class AtmosphereManager {
@@ -227,9 +252,24 @@ export class AtmosphereManager {
   private readonly pollen: THREE.Points;
   private readonly pollenMaterial: THREE.PointsMaterial;
 
+  // Expansion 3.0: 3D Rain streaks & Tết drifting flower petals
+  private readonly rainLines: THREE.LineSegments;
+  private readonly rainMaterial: THREE.LineBasicMaterial;
+  private readonly rainOffsets: Float32Array;
+  private readonly rainSpeeds: Float32Array;
+  private rainFactor = 0;
+
+  private readonly tetPetals: THREE.Points;
+  private readonly tetPetalMaterial: THREE.PointsMaterial;
+  private readonly tetPetalOffsets: Float32Array;
+  private readonly tetPetalSeeds: Float32Array;
+  private tetFactor = 0;
+
   private readonly tmpDir = new THREE.Vector3();
   private readonly tmpMoonDir = new THREE.Vector3();
   private readonly tmpColorA = new THREE.Color();
+  private readonly rainFogTint = new THREE.Color('#7d9098');
+  private readonly harvestTint = new THREE.Color('#f4d898');
   private nightFactor = 0;
 
   private readonly disposables: Array<{ dispose(): void }> = [];
@@ -237,17 +277,15 @@ export class AtmosphereManager {
   constructor(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
     this.scene = scene;
 
-    // Three.js r188 rendering setup
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
 
-    // Matching exponential fog (tuned for grand 800m × 800m valley sightlines)
-    this.fog = new THREE.FogExp2('#dce8df', 0.0028);
+    // Gentler FogExp2 for sweeping 1200m × 1200m Thiên Lý Việt Nam vistas
+    this.fog = new THREE.FogExp2('#dce8df', 0.0020);
     scene.fog = this.fog;
 
-    // Hemisphere fill (kept gentle for Three.js r188 PBR reflection behavior)
     this.hemiLight = new THREE.HemisphereLight('#cbe6ff', '#918264', 0.86);
     scene.add(this.hemiLight);
 
@@ -259,28 +297,27 @@ export class AtmosphereManager {
     this.sunLight.shadow.normalBias = 0.04;
     const sc = this.sunLight.shadow.camera;
     sc.near = 10;
-    sc.far = 230;
-    sc.left = -56;
-    sc.right = 56;
-    sc.top = 56;
-    sc.bottom = -56;
+    sc.far = 260;
+    sc.left = -64;
+    sc.right = 64;
+    sc.top = 64;
+    sc.bottom = -64;
     sc.updateProjectionMatrix();
     scene.add(this.sunLight);
     scene.add(this.sunLight.target);
 
-    // Soft cool moonlight (no shadows for FPS)
     this.moonLight = new THREE.DirectionalLight('#a8c4ff', 0.0);
     scene.add(this.moonLight);
     scene.add(this.moonLight.target);
 
-    // Sky dome shader with smooth time-of-day gradient, sun/moon discs, and twinkling stars
-    const skyGeo = new THREE.SphereGeometry(580, 32, 20);
+    // Sky dome radius 860 (matches camera.far >= 1200!)
+    const skyGeo = new THREE.SphereGeometry(860, 32, 20);
     this.skyMaterial = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
       fog: false,
       uniforms: {
-        uZenith: { value: new THREE.Color('#4d8ec4') },
+        uZenith: { value: new THREE.Color('#4a8ec6') },
         uMid: { value: new THREE.Color('#8ec3e2') },
         uHorizon: { value: new THREE.Color('#e6eedf') },
         uSunDir: { value: new THREE.Vector3(0.4, 0.7, 0.5).normalize() },
@@ -324,25 +361,21 @@ export class AtmosphereManager {
           vec3 sky = mix(uHorizon, uMid, t1);
           sky = mix(sky, uZenith, t2);
 
-          // Subtle lower horizon haze blending smoothly with fog
           if (dir.y < 0.0) {
             sky = mix(uHorizon, uMid * 0.78, clamp(-dir.y * 2.0, 0.0, 1.0));
           }
 
-          // Sun halo & soft disc
           float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
           float sunHalo = pow(sunDot, 16.0) * 0.28 + pow(sunDot, 180.0) * 0.7;
           float sunDisc = smoothstep(0.9985, 0.9994, sunDot);
           sky += uSunColor * (sunHalo + sunDisc * 1.4) * uSunAlpha * smoothstep(-0.08, 0.08, uSunDir.y);
 
-          // Moon disc & cool soft glow
           float moonDot = max(dot(dir, normalize(uMoonDir)), 0.0);
           float moonHalo = pow(moonDot, 28.0) * 0.2;
           float moonDisc = smoothstep(0.9986, 0.9993, moonDot);
           float moonMask = smoothstep(-0.05, 0.12, dir.y) * uStarAlpha;
           sky += vec3(0.78, 0.87, 1.0) * (moonHalo + moonDisc * 1.05) * moonMask;
 
-          // Twinkling crisp stars at dusk/night
           if (uStarAlpha > 0.01 && dir.y > 0.04) {
             vec3 cell = floor(dir * 210.0);
             float rnd = hash31(cell);
@@ -364,13 +397,12 @@ export class AtmosphereManager {
     scene.add(this.skyMesh);
     this.disposables.push(skyGeo, this.skyMaterial);
 
-    // Stylized soft floating clouds high over the valley
     this.cloudMaterial = new THREE.MeshStandardMaterial({
       color: '#fffdf7',
       roughness: 0.95,
       metalness: 0.0,
       transparent: true,
-      opacity: 0.86,
+      opacity: 0.84,
       depthWrite: false,
       fog: true,
     });
@@ -378,21 +410,34 @@ export class AtmosphereManager {
     this.buildClouds();
     scene.add(this.cloudGroup);
 
-    // Daytime fluttering butterflies around village, riverbanks, and rice paddies
     this.buildButterflies();
     scene.add(this.butterflyGroup);
 
-    // Dusk/night glowing fireflies
     const ff = this.buildFireflies();
     this.fireflies = ff.points;
     this.fireflyMaterial = ff.material;
     scene.add(this.fireflies);
 
-    // Subtle sunlit pollen motes during the day
     const pl = this.buildPollen();
     this.pollen = pl.points;
     this.pollenMaterial = pl.material;
     scene.add(this.pollen);
+
+    // 3D Rain streaks (LineSegments around player)
+    const rain = this.buildRainStreaks();
+    this.rainLines = rain.lines;
+    this.rainMaterial = rain.material;
+    this.rainOffsets = rain.offsets;
+    this.rainSpeeds = rain.speeds;
+    scene.add(this.rainLines);
+
+    // Tết drifting apricot (hoa mai) & peach (hoa đào) petals
+    const tet = this.buildTetPetals();
+    this.tetPetals = tet.points;
+    this.tetPetalMaterial = tet.material;
+    this.tetPetalOffsets = tet.offsets;
+    this.tetPetalSeeds = tet.seeds;
+    scene.add(this.tetPetals);
   }
 
   private buildClouds(): void {
@@ -400,23 +445,27 @@ export class AtmosphereManager {
     const puffGeo = new THREE.IcosahedronGeometry(1, 1);
     this.disposables.push(puffGeo);
 
-    for (let i = 0; i < 28; i++) {
+    for (let i = 0; i < 36; i++) {
       const group = new THREE.Group();
       const puffs = 3 + Math.floor(rng() * 3);
       for (let p = 0; p < puffs; p++) {
         const mesh = new THREE.Mesh(puffGeo, this.cloudMaterial);
-        const sx = 6 + rng() * 6;
-        const sy = 2.6 + rng() * 1.9;
-        const sz = 5 + rng() * 4.5;
+        const sx = 8 + rng() * 8;
+        const sy = 3.0 + rng() * 2.2;
+        const sz = 6 + rng() * 6;
         mesh.scale.set(sx, sy, sz);
-        mesh.position.set((p - (puffs - 1) * 0.5) * 6.5 + (rng() - 0.5) * 2.5, (rng() - 0.5) * 1.6, (rng() - 0.5) * 4);
+        mesh.position.set(
+          (p - (puffs - 1) * 0.5) * 8.5 + (rng() - 0.5) * 3.0,
+          (rng() - 0.5) * 2.0,
+          (rng() - 0.5) * 5.0,
+        );
         group.add(mesh);
       }
 
-      const x = (rng() - 0.5) * 720;
-      const y = 84 + rng() * 48;
-      const z = (rng() - 0.5) * 720;
-      const baseScale = 0.85 + rng() * 0.75;
+      const x = (rng() - 0.5) * 1080;
+      const y = 92 + rng() * 58;
+      const z = (rng() - 0.5) * 1080;
+      const baseScale = 0.9 + rng() * 0.85;
       group.position.set(x, y, z);
       group.scale.setScalar(baseScale);
       this.cloudGroup.add(group);
@@ -425,7 +474,7 @@ export class AtmosphereManager {
         x,
         y,
         z,
-        speed: 1.6 + rng() * 2.2,
+        speed: 1.6 + rng() * 2.4,
         baseScale,
       });
     }
@@ -433,7 +482,6 @@ export class AtmosphereManager {
 
   private buildButterflies(): void {
     const rng = seeded(882);
-    // Delicate sculpted butterfly wing (upper + lower lobe, ~0.11m span — never a flat rectangle!)
     const wingShape = new THREE.Shape();
     wingShape.moveTo(0, 0);
     wingShape.quadraticCurveTo(0.055, 0.085, 0.115, 0.06);
@@ -451,15 +499,17 @@ export class AtmosphereManager {
 
     const palette = ['#ffd464', '#f7f3e3', '#f5a673', '#9be2f5', '#f7bfd6'];
     const zones = [
-      { x: 0, y: 5.5, z: 0, r: 22 },
-      { x: -125, y: 16.5, z: 72, r: 28 },
-      { x: 52, y: 4.5, z: -62, r: 16 },
-      { x: -145, y: 9.2, z: -115, r: 22 },
-      { x: -185, y: 19.2, z: 195, r: 24 },
-      { x: 165, y: 5.4, z: -20, r: 18 },
+      { x: 0, y: 5.5, z: -240, r: 22 }, // lang_an_yen
+      { x: -140, y: 16.0, z: -185, r: 28 }, // doi_lua_vang
+      { x: -180, y: 9.8, z: -305, r: 24 }, // rung_truc_suong
+      { x: -200, y: 19.2, z: -15, r: 26 }, // vuon_dao
+      { x: -95, y: 8.6, z: 70, r: 24 }, // nha_ruong_co
+      { x: 48, y: 4.5, z: 85, r: 20 }, // song_huong_ben_thuyen
+      { x: -95, y: 5.0, z: 285, r: 26 }, // lang_nha_la
+      { x: 75, y: 4.4, z: 290, r: 22 }, // cho_noi_mien_tay
     ];
 
-    for (let i = 0; i < 24; i++) {
+    for (let i = 0; i < 32; i++) {
       const mat = new THREE.MeshBasicMaterial({
         color: palette[i % palette.length],
         side: THREE.DoubleSide,
@@ -496,27 +546,31 @@ export class AtmosphereManager {
 
   private buildFireflies(): { points: THREE.Points; material: THREE.ShaderMaterial } {
     const rng = seeded(993);
-    const count = 190;
+    const count = 280;
     const positions = new Float32Array(count * 3);
     const seeds = new Float32Array(count);
 
     const anchors = [
-      { x: 0, y: 5.5, z: 0, spread: 28 },
-      { x: 52, y: 3.5, z: -62, spread: 24 },
-      { x: 100, y: 2.2, z: -112, spread: 26 },
-      { x: -145, y: 9.2, z: -115, spread: 34 },
-      { x: -125, y: 16.0, z: 72, spread: 32 },
-      { x: 148, y: 26.5, z: 138, spread: 24 },
-      { x: -25, y: 39.2, z: 225, spread: 22 },
-      { x: 165, y: 5.4, z: -20, spread: 24 },
-      { x: -222, y: 6.8, z: -18, spread: 24 },
-      { x: -185, y: 19.0, z: 195, spread: 28 },
+      { x: 0, y: 5.5, z: -240, spread: 30 }, // lang_an_yen
+      { x: -55, y: 6.2, z: -265, spread: 24 }, // dinh_lang_co
+      { x: 62, y: 3.5, z: -255, spread: 24 }, // cau_da_reu
+      { x: 115, y: 3.2, z: -315, spread: 26 }, // ben_do_chieu
+      { x: -180, y: 9.8, z: -305, spread: 36 }, // rung_truc_suong
+      { x: -255, y: 12.2, z: -280, spread: 26 }, // mieu_co_suong_mu
+      { x: 190, y: 26.5, z: -100, spread: 24 }, // chua_co_dinh_may
+      { x: -200, y: 19.0, z: -15, spread: 28 }, // vuon_dao
+      { x: -95, y: 8.2, z: 70, spread: 26 }, // nha_ruong_co
+      { x: 48, y: 3.6, z: 85, spread: 26 }, // song_huong_ben_thuyen
+      { x: 205, y: 5.2, z: 120, spread: 28 }, // thuong_cang_hoi_an
+      { x: -25, y: 6.8, z: 155, spread: 24 }, // quan_tro_dem_mua
+      { x: 75, y: 3.4, z: 290, spread: 28 }, // cho_noi_mien_tay
+      { x: -95, y: 4.5, z: 285, spread: 28 }, // lang_nha_la
     ];
 
     for (let i = 0; i < count; i++) {
       const a = anchors[i % anchors.length];
       positions[i * 3] = a.x + (rng() - 0.5) * a.spread * 2;
-      positions[i * 3 + 1] = a.y + (rng() - 0.35) * 4.0;
+      positions[i * 3 + 1] = a.y + (rng() - 0.35) * 4.2;
       positions[i * 3 + 2] = a.z + (rng() - 0.5) * a.spread * 2;
       seeds[i] = rng() * 100.0;
     }
@@ -578,24 +632,10 @@ export class AtmosphereManager {
       positions[i * 3 + 2] = (rng() - 0.5) * 44;
     }
 
-    // Soft circular radial canvas sprite (eliminates square hard-edged Points!)
-    const size = 64;
-    const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      const grad = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-      grad.addColorStop(0, 'rgba(255, 250, 224, 1)');
-      grad.addColorStop(0.35, 'rgba(255, 240, 188, 0.72)');
-      grad.addColorStop(1, 'rgba(255, 232, 160, 0)');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, size, size);
-    }
-    const pollenTex = new THREE.CanvasTexture(canvas);
-    pollenTex.colorSpace = THREE.SRGBColorSpace;
-    pollenTex.needsUpdate = true;
-
+    const pollenTex = makeSoftDotTexture(
+      'rgba(255, 250, 224, 1)',
+      'rgba(255, 240, 188, 0.72)',
+    );
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     const material = new THREE.PointsMaterial({
@@ -611,6 +651,108 @@ export class AtmosphereManager {
     const points = new THREE.Points(geo, material);
     points.frustumCulled = false;
     return { points, material };
+  }
+
+  private buildRainStreaks(): {
+    lines: THREE.LineSegments;
+    material: THREE.LineBasicMaterial;
+    offsets: Float32Array;
+    speeds: Float32Array;
+  } {
+    const rng = seeded(2210);
+    const offsets = new Float32Array(RAIN_STREAK_COUNT * 3);
+    const speeds = new Float32Array(RAIN_STREAK_COUNT);
+    const positions = new Float32Array(RAIN_STREAK_COUNT * 6);
+
+    for (let i = 0; i < RAIN_STREAK_COUNT; i++) {
+      const ox = (rng() - 0.5) * RAIN_BOX_XZ;
+      const oy = rng() * RAIN_BOX_Y;
+      const oz = (rng() - 0.5) * RAIN_BOX_XZ;
+      offsets[i * 3] = ox;
+      offsets[i * 3 + 1] = oy;
+      offsets[i * 3 + 2] = oz;
+      speeds[i] = 17 + rng() * 11;
+      positions[i * 6] = ox;
+      positions[i * 6 + 1] = oy;
+      positions[i * 6 + 2] = oz;
+      positions[i * 6 + 3] = ox + 0.14;
+      positions[i * 6 + 4] = oy - 1.15;
+      positions[i * 6 + 5] = oz + 0.08;
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const material = new THREE.LineBasicMaterial({
+      color: '#c9e0ee',
+      transparent: true,
+      opacity: 0.0,
+      depthWrite: false,
+    });
+    this.disposables.push(geo, material);
+
+    const lines = new THREE.LineSegments(geo, material);
+    lines.name = 'weather_rain_streaks';
+    lines.frustumCulled = false;
+    lines.visible = false;
+    return { lines, material, offsets, speeds };
+  }
+
+  private buildTetPetals(): {
+    points: THREE.Points;
+    material: THREE.PointsMaterial;
+    offsets: Float32Array;
+    seeds: Float32Array;
+  } {
+    const rng = seeded(3301);
+    const offsets = new Float32Array(TET_PETAL_COUNT * 3);
+    const positions = new Float32Array(TET_PETAL_COUNT * 3);
+    const colors = new Float32Array(TET_PETAL_COUNT * 3);
+    const seeds = new Float32Array(TET_PETAL_COUNT);
+
+    const mai = new THREE.Color('#ffd84d'); // golden apricot blossom
+    const dao = new THREE.Color('#ffacc7'); // pink peach blossom
+
+    for (let i = 0; i < TET_PETAL_COUNT; i++) {
+      const ox = (rng() - 0.5) * 42;
+      const oy = rng() * 14;
+      const oz = (rng() - 0.5) * 42;
+      offsets[i * 3] = ox;
+      offsets[i * 3 + 1] = oy;
+      offsets[i * 3 + 2] = oz;
+      positions[i * 3] = ox;
+      positions[i * 3 + 1] = oy;
+      positions[i * 3 + 2] = oz;
+      seeds[i] = rng() * 100;
+
+      const col = i % 2 === 0 ? mai : dao;
+      colors[i * 3] = col.r;
+      colors[i * 3 + 1] = col.g;
+      colors[i * 3 + 2] = col.b;
+    }
+
+    const petalTex = makeSoftDotTexture(
+      'rgba(255, 252, 244, 1)',
+      'rgba(255, 224, 210, 0.85)',
+    );
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+    const material = new THREE.PointsMaterial({
+      map: petalTex,
+      vertexColors: true,
+      size: 0.42,
+      transparent: true,
+      opacity: 0.0,
+      depthWrite: false,
+    });
+    this.disposables.push(geo, petalTex, material);
+
+    const points = new THREE.Points(geo, material);
+    points.name = 'festival_tet_petals';
+    points.frustumCulled = false;
+    points.visible = false;
+    return { points, material, offsets, seeds };
   }
 
   private samplePalette(hour: number): {
@@ -634,21 +776,52 @@ export class AtmosphereManager {
     return { a, b, t };
   }
 
-  update(dt: number, elapsedSec: number, playerPos: Vec3, timeState: TimeOfDayState): void {
+  update(
+    dt: number,
+    elapsedSec: number,
+    playerPos: Vec3,
+    timeState: TimeOfDayState,
+    calendarWeather?: CalendarWeatherState,
+    isSheltered = false,
+  ): void {
     const { a, b, t } = this.samplePalette(timeState.hour);
     const lerpNum = (x: number, y: number) => x + (y - x) * t;
 
-    // Sky gradient uniforms
-    this.skyMaterial.uniforms.uZenith.value.copy(a.zenith).lerp(b.zenith, t);
-    this.skyMaterial.uniforms.uMid.value.copy(a.mid).lerp(b.mid, t);
-    this.skyMaterial.uniforms.uHorizon.value.copy(a.horizon).lerp(b.horizon, t);
-    this.skyMaterial.uniforms.uStarAlpha.value = lerpNum(a.starAlpha, b.starAlpha);
+    const weather = calendarWeather?.weather ?? 'sunny';
+    const isRainy = weather === 'rain' || weather === 'flood';
+    const targetRain = isRainy
+      ? Math.max(0.45, calendarWeather?.rainIntensity ?? (weather === 'flood' ? 0.92 : 0.68))
+      : 0;
+    const shelterFade = isSheltered ? 0.14 : 1.0;
+    this.rainFactor += (targetRain - this.rainFactor) * Math.min(1, dt * 3.0);
+
+    const isHarvest = weather === 'harvest';
+    const isTet = calendarWeather?.festival === 'tet';
+    this.tetFactor += ((isTet ? 1 : 0) - this.tetFactor) * Math.min(1, dt * 2.5);
+
+    // Sky gradient uniforms (overcast blend during rain/flood)
+    this.skyMaterial.uniforms.uZenith.value
+      .copy(a.zenith)
+      .lerp(b.zenith, t)
+      .lerp(this.rainFogTint, this.rainFactor * 0.42);
+    this.skyMaterial.uniforms.uMid.value
+      .copy(a.mid)
+      .lerp(b.mid, t)
+      .lerp(this.rainFogTint, this.rainFactor * 0.46);
+    this.skyMaterial.uniforms.uHorizon.value
+      .copy(a.horizon)
+      .lerp(b.horizon, t)
+      .lerp(this.rainFogTint, this.rainFactor * 0.48);
+    if (isHarvest) {
+      this.skyMaterial.uniforms.uHorizon.value.lerp(this.harvestTint, 0.22);
+    }
+    this.skyMaterial.uniforms.uStarAlpha.value =
+      lerpNum(a.starAlpha, b.starAlpha) * (1 - this.rainFactor * 0.72);
     this.skyMaterial.uniforms.uTime.value = elapsedSec;
 
-    // Keep sky dome centered on player so horizon never clips
     this.skyMesh.position.set(playerPos.x, playerPos.y, playerPos.z);
 
-    // Sun orbital arc (rises east at 6:00, zenith near 12:00, sets west at 18:00)
+    // Sun orbital arc
     const sunAngle = ((timeState.hour - 6) / 12) * Math.PI;
     const sunElev = Math.sin(sunAngle);
     const sunAz = Math.cos(sunAngle);
@@ -659,11 +832,12 @@ export class AtmosphereManager {
     this.skyMaterial.uniforms.uMoonDir.value.copy(this.tmpMoonDir);
 
     const sunColor = this.tmpColorA.copy(a.sunColor).lerp(b.sunColor, t);
+    if (isHarvest) sunColor.lerp(this.harvestTint, 0.2);
     this.skyMaterial.uniforms.uSunColor.value.copy(sunColor);
-    const sunIntensity = lerpNum(a.sunIntensity, b.sunIntensity);
+    const sunIntensity =
+      lerpNum(a.sunIntensity, b.sunIntensity) * (1 - this.rainFactor * 0.48);
     this.skyMaterial.uniforms.uSunAlpha.value = Math.min(1, sunIntensity * 0.55);
 
-    // Snap directional shadow target to texel grid around player to avoid shimmer
     const snap = 2.0;
     const targetX = Math.round(playerPos.x / snap) * snap;
     const targetY = playerPos.y;
@@ -673,45 +847,44 @@ export class AtmosphereManager {
     this.sunLight.intensity = sunIntensity;
     this.sunLight.target.position.set(targetX, targetY, targetZ);
     this.sunLight.position.set(
-      targetX + this.tmpDir.x * 95,
-      targetY + Math.max(12, this.tmpDir.y * 95),
-      targetZ + this.tmpDir.z * 95,
+      targetX + this.tmpDir.x * 105,
+      targetY + Math.max(14, this.tmpDir.y * 105),
+      targetZ + this.tmpDir.z * 105,
     );
 
-    // Gentle moonlight
-    this.moonLight.intensity = lerpNum(a.moonIntensity, b.moonIntensity);
+    this.moonLight.intensity = lerpNum(a.moonIntensity, b.moonIntensity) * (1 - this.rainFactor * 0.35);
     this.moonLight.target.position.set(targetX, targetY, targetZ);
     this.moonLight.position.set(
-      targetX + this.tmpMoonDir.x * 80,
-      targetY + this.tmpMoonDir.y * 80,
-      targetZ + this.tmpMoonDir.z * 80,
+      targetX + this.tmpMoonDir.x * 90,
+      targetY + this.tmpMoonDir.y * 90,
+      targetZ + this.tmpMoonDir.z * 90,
     );
 
-    // Gentle hemisphere fill
-    this.hemiLight.color.copy(a.hemiSky).lerp(b.hemiSky, t);
+    this.hemiLight.color.copy(a.hemiSky).lerp(b.hemiSky, t).lerp(this.rainFogTint, this.rainFactor * 0.32);
     this.hemiLight.groundColor.copy(a.hemiGround).lerp(b.hemiGround, t);
     this.hemiLight.intensity = lerpNum(a.hemiIntensity, b.hemiIntensity);
 
-    // Fog tint matching horizon haze
-    this.fog.color.copy(a.fog).lerp(b.fog, t);
-    this.fog.density = lerpNum(a.fogDensity, b.fogDensity);
+    // Grand horizon fog with overcast rain thickness boost
+    this.fog.color.copy(a.fog).lerp(b.fog, t).lerp(this.rainFogTint, this.rainFactor * 0.42);
+    if (isHarvest) this.fog.color.lerp(this.harvestTint, 0.16);
+    this.fog.density = lerpNum(a.fogDensity, b.fogDensity) + this.rainFactor * 0.0014;
     this.scene.background = this.fog.color;
 
     this.nightFactor = lerpNum(a.nightFactor, b.nightFactor);
 
-    // Clouds drift and tint softly
-    this.cloudMaterial.color.copy(a.cloudTint).lerp(b.cloudTint, t);
-    this.cloudMaterial.opacity = 0.86 - this.nightFactor * 0.36;
+    // Clouds drift wider across 1200m
+    this.cloudMaterial.color.copy(a.cloudTint).lerp(b.cloudTint, t).lerp(this.rainFogTint, this.rainFactor * 0.48);
+    this.cloudMaterial.opacity = 0.84 - this.nightFactor * 0.34 + this.rainFactor * 0.12;
     for (let i = 0; i < this.clouds.length; i++) {
       const c = this.clouds[i];
-      c.x += c.speed * dt;
-      if (c.x > 360) c.x = -360;
+      c.x += c.speed * (1 + this.rainFactor * 0.6) * dt;
+      if (c.x > 540) c.x = -540;
       c.group.position.x = c.x;
       c.group.position.y = c.y + Math.sin(elapsedSec * 0.14 + i) * 0.9;
     }
 
-    // Butterflies fade away toward night
-    const bAlpha = Math.max(0, 1 - this.nightFactor * 1.45);
+    // Butterflies fade during night or heavy rain
+    const bAlpha = Math.max(0, (1 - this.nightFactor * 1.45) * (1 - this.rainFactor * 1.1));
     this.butterflyGroup.visible = bAlpha > 0.03;
     if (this.butterflyGroup.visible) {
       for (const m of this.butterflyMaterials) {
@@ -731,7 +904,7 @@ export class AtmosphereManager {
       }
     }
 
-    // Fireflies emerge gently at dusk & shine brightly at night
+    // Fireflies emerge gently at dusk/night
     this.fireflyMaterial.uniforms.uTime.value = elapsedSec;
     const ffOpacity = Math.max(0, Math.min(1, (this.nightFactor - 0.18) / 0.55));
     this.fireflyMaterial.uniforms.uOpacity.value = ffOpacity;
@@ -743,11 +916,63 @@ export class AtmosphereManager {
       playerPos.y + 0.5 + Math.sin(elapsedSec * 0.25) * 0.4,
       playerPos.z + Math.cos(elapsedSec * 0.1) * 2,
     );
-    this.pollenMaterial.opacity = Math.max(0, (1 - this.nightFactor) * 0.42);
+    this.pollenMaterial.opacity = Math.max(0, (1 - this.nightFactor) * (1 - this.rainFactor) * 0.42);
+
+    // 3D Rain streaks (softly fade inside sheltered interiors!)
+    const rainVisualAlpha = this.rainFactor * shelterFade;
+    this.rainLines.visible = rainVisualAlpha > 0.02;
+    if (this.rainLines.visible) {
+      this.rainMaterial.opacity = Math.min(0.62, rainVisualAlpha * 0.56);
+      const posAttr = this.rainLines.geometry.attributes.position as THREE.BufferAttribute;
+      const arr = posAttr.array as Float32Array;
+      const streakLen = 1.05 + this.rainFactor * 0.55;
+      for (let i = 0; i < RAIN_STREAK_COUNT; i++) {
+        let oy = this.rainOffsets[i * 3 + 1] - this.rainSpeeds[i] * dt;
+        if (oy < -2.0) oy += RAIN_BOX_Y;
+        this.rainOffsets[i * 3 + 1] = oy;
+
+        const wx = playerPos.x + this.rainOffsets[i * 3];
+        const wy = playerPos.y + oy;
+        const wz = playerPos.z + this.rainOffsets[i * 3 + 2];
+
+        arr[i * 6] = wx;
+        arr[i * 6 + 1] = wy;
+        arr[i * 6 + 2] = wz;
+        arr[i * 6 + 3] = wx + 0.16;
+        arr[i * 6 + 4] = wy - streakLen;
+        arr[i * 6 + 5] = wz + 0.09;
+      }
+      posAttr.needsUpdate = true;
+    }
+
+    // Tết drifting apricot (hoa mai) & peach (hoa đào) petals around player
+    this.tetPetals.visible = this.tetFactor > 0.02 && !isSheltered;
+    if (this.tetPetals.visible) {
+      this.tetPetalMaterial.opacity = this.tetFactor * 0.9;
+      const posAttr = this.tetPetals.geometry.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < TET_PETAL_COUNT; i++) {
+        const seed = this.tetPetalSeeds[i];
+        const ox = this.tetPetalOffsets[i * 3];
+        const oy = this.tetPetalOffsets[i * 3 + 1];
+        const oz = this.tetPetalOffsets[i * 3 + 2];
+        const fall = ((elapsedSec * 1.15 + seed) % 14);
+        posAttr.setXYZ(
+          i,
+          playerPos.x + ox + Math.sin(elapsedSec * 0.85 + seed) * 2.4,
+          playerPos.y + oy - fall + 10.0,
+          playerPos.z + oz + Math.cos(elapsedSec * 0.72 + seed * 1.1) * 2.2,
+        );
+      }
+      posAttr.needsUpdate = true;
+    }
   }
 
   getNightFactor(): number {
     return this.nightFactor;
+  }
+
+  getRainFactor(): number {
+    return this.rainFactor;
   }
 
   dispose(): void {
@@ -756,6 +981,8 @@ export class AtmosphereManager {
     this.scene.remove(this.butterflyGroup);
     this.scene.remove(this.fireflies);
     this.scene.remove(this.pollen);
+    this.scene.remove(this.rainLines);
+    this.scene.remove(this.tetPetals);
     this.scene.remove(this.sunLight);
     this.scene.remove(this.sunLight.target);
     this.scene.remove(this.moonLight);

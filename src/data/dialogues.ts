@@ -1,4 +1,13 @@
-import type { DialogueGraph, GameStateSnapshot, LandmarkId, NpcId, QuestId, QuestStatus } from '../types';
+import {
+  ALL_RECIPE_IDS,
+  type DialogueChoice,
+  type DialogueGraph,
+  type GameStateSnapshot,
+  type LandmarkId,
+  type NpcId,
+  type QuestId,
+  type QuestStatus,
+} from '../types';
 import { getNpcDefById } from './npcs';
 
 function questStatus(snapshot: GameStateSnapshot, id: QuestId): QuestStatus {
@@ -14,15 +23,29 @@ function boolVar(vars: Record<string, string | number | boolean>, key: string): 
   return vars[key] === true;
 }
 
+function hasAnyDish(snapshot: GameStateSnapshot): boolean {
+  for (const rId of ALL_RECIPE_IDS) {
+    if ((snapshot.inventoryDishes[rId] ?? 0) > 0) return true;
+  }
+  return false;
+}
+
+function makeShareDishChoice(npcName: string, nextNodeId: string): DialogueChoice {
+  return {
+    id: 'share_dish_offer',
+    textVi: `Mời ${npcName} một phần ăn nóng bạn tự nấu.`,
+    nextNodeId,
+    condition: (_v, s) => hasAnyDish(s),
+    onSelectAction: { type: 'set_var', key: '__share_dish__', value: true },
+  };
+}
+
 /**
- * Rich branching Vietnamese dialogue graphs for all 8 NPCs.
+ * Rich branching Vietnamese dialogue graphs for ALL 14 named story NPCs.
  * Pure TypeScript predicates and typed `DialogueAction`s — zero `eval()`.
  */
 export const DIALOGUE_GRAPHS: Record<NpcId, DialogueGraph> = {
-  // =========================================================================
   // 1. BÁC NĂM — Chủ quán trà (Làng An Yên)
-  // Quest giver for `q_tea` (Hương Trà Làng Cũ) and grand tracker `q_conquer`
-  // =========================================================================
   bac_nam: {
     npcId: 'bac_nam',
     entryNodeId: (_vars, snap) => {
@@ -36,7 +59,7 @@ export const DIALOGUE_GRAPHS: Record<NpcId, DialogueGraph> = {
         speakerNameVi: 'Bác Năm',
         speakerTitleVi: 'Chủ quán trà',
         textVi:
-          'Chào lữ khách! Ngồi xuống hiên đa làm một chén trà ấm đi nào. Làng An Yên tuy nhỏ mà gió sớm lành lắm.',
+          'Chào lữ khách! Ngồi xuống hiên đa làm một chén trà ấm đi nào. Từ Làng An Yên đi xuôi về Nam là cả dải đất Thiên Lý Việt Nam trải dài tới tận biển xanh.',
         choices: [
           {
             id: 'offer_tea',
@@ -51,8 +74,27 @@ export const DIALOGUE_GRAPHS: Record<NpcId, DialogueGraph> = {
             condition: (_v, s) => questStatus(s, 'q_tea') === 'active',
           },
           {
+            id: 'offer_courier',
+            textVi: 'Bác có cần gửi thư gì vào phương Nam không ạ?',
+            nextNodeId: 'courier_offer',
+            condition: (_v, s) => questStatus(s, 'q_courier_letter') === 'available',
+          },
+          {
+            id: 'check_courier',
+            textVi: 'Cháu đang mang bức thư Thiên Lý vào Trạm Dịch Nam Bộ đây ạ.',
+            nextNodeId: 'courier_active',
+            condition: (_v, s) => questStatus(s, 'q_courier_letter') === 'active',
+          },
+          makeShareDishChoice('Bác Năm', 'dish_thanks'),
+          {
+            id: 'open_cook',
+            textVi: 'Cho cháu mượn bếp trà nấu một món nóng nhé.',
+            nextNodeId: null,
+            onSelectAction: { type: 'open_activity', activity: 'cook' },
+          },
+          {
             id: 'ask_conquer',
-            textVi: 'Cháu muốn nghe bác kể về cả thung lũng Cố Hương.',
+            textVi: 'Cháu muốn nghe bác kể về cả 24 danh thắng.',
             nextNodeId: 'conquer_info',
           },
           {
@@ -60,11 +102,6 @@ export const DIALOGUE_GRAPHS: Record<NpcId, DialogueGraph> = {
             textVi: 'Cho cháu ngồi nghỉ uống trà tới chiều hoàng hôn.',
             nextNodeId: 'tea_rest_done',
             onSelectAction: { type: 'rest_time', targetHour: 17.5 },
-          },
-          {
-            id: 'lore_village',
-            textVi: 'Bác sống ở làng này lâu chưa ạ?',
-            nextNodeId: 'village_lore',
           },
           {
             id: 'bye',
@@ -78,7 +115,7 @@ export const DIALOGUE_GRAPHS: Record<NpcId, DialogueGraph> = {
         speakerNameVi: 'Bác Năm',
         speakerTitleVi: 'Chủ quán trà',
         textVi:
-          'Ấm trà sen sáng đấy! Mà hũ sen khô của bác vừa cạn mất rồi. Nếu cháu rảnh dạo ra ven sông gần Cầu Đá Rêu và Bến Đò Chiều, hái giúp bác 3 đóa hoa sen sớm nhé?',
+          'Ấm trà sen sáng đấy! Nếu cháu rảnh dạo ra ven sông gần Cầu Đá Rêu và Bến Đò Chiều, hái giúp bác 3 đóa hoa sen sớm nhé?',
         choices: [
           {
             id: 'accept_tea',
@@ -97,45 +134,28 @@ export const DIALOGUE_GRAPHS: Record<NpcId, DialogueGraph> = {
         id: 'tea_accepted',
         speakerNameVi: 'Bác Năm',
         speakerTitleVi: 'Chủ quán trà',
-        textVi:
-          'Cứ chậm rãi ngắm cảnh dọc đường nhé. Hoa sen hay nở ngay sát mép nước ở ven làng, Cầu Đá Rêu và Bến Đò Chiều.',
-        choices: [
-          {
-            id: 'tea_acc_bye',
-            textVi: 'Cháu nhớ rồi, cảm ơn bác!',
-            nextNodeId: null,
-          },
-        ],
+        textVi: 'Cứ chậm rãi ngắm cảnh dọc đường nhé. Hoa sen hay nở ngay sát mép nước ở Cầu Đá Rêu, Bến Đò Chiều và Chợ Phiên.',
+        choices: [{ id: 'tea_acc_bye', textVi: 'Cháu nhớ rồi, cảm ơn bác!', nextNodeId: null }],
       },
       tea_active: {
         id: 'tea_active',
         speakerNameVi: 'Bác Năm',
         speakerTitleVi: 'Chủ quán trà',
-        textVi:
-          'Chẳng cần vội vàng đâu cháu. Dọc bờ sông hướng Đông từ làng lên Cầu Đá Rêu là có hoa sen nở sớm, hái đủ 3 đóa rồi ghé bác thưởng trà nhé.',
+        textVi: 'Dọc bờ sông hướng Đông từ làng lên Cầu Đá Rêu là có hoa sen nở sớm, hái đủ 3 đóa rồi ghé bác thưởng trà nhé.',
         choices: [
-          {
-            id: 'tea_act_back',
-            textVi: 'Dạ, cháu hỏi bác chuyện khác chút nhé.',
-            nextNodeId: 'root',
-          },
-          {
-            id: 'tea_act_bye',
-            textVi: 'Cháu đi tìm tiếp ngay đây ạ.',
-            nextNodeId: null,
-          },
+          { id: 'tea_act_back', textVi: 'Dạ, cháu hỏi bác chuyện khác chút nhé.', nextNodeId: 'root' },
+          { id: 'tea_act_bye', textVi: 'Cháu đi tìm tiếp ngay đây ạ.', nextNodeId: null },
         ],
       },
       tea_ready: {
         id: 'tea_ready',
         speakerNameVi: 'Bác Năm',
         speakerTitleVi: 'Chủ quán trà',
-        textVi:
-          'Ôi, 3 đóa hoa sen còn đọng nguyên sương sớm! Bác vừa nhóm sẵn bếp than hồng, mời cháu ngồi đây nhấp chén trà sen nóng cho ấm lòng.',
+        textVi: 'Ôi, 3 đóa hoa sen còn đọng nguyên sương sớm! Bác vừa nhóm sẵn bếp than hồng, mời cháu ngồi đây nhấp chén trà sen nóng cho ấm lòng.',
         choices: [
           {
             id: 'complete_tea',
-            textVi: 'Gửi bác 3 đóa sen và thưởng chén trà nóng!',
+            textVi: 'Gửi bác 3 đóa sen và thưởng chén trà nóng (+40 xu)!',
             nextNodeId: 'tea_completed',
             onSelectAction: { type: 'complete_quest', questId: 'q_tea' },
           },
@@ -145,19 +165,43 @@ export const DIALOGUE_GRAPHS: Record<NpcId, DialogueGraph> = {
         id: 'tea_completed',
         speakerNameVi: 'Bác Năm',
         speakerTitleVi: 'Chủ quán trà',
+        textVi: 'Hương sen thoang thoảng quyện với hơi sương thế này mới đúng vị quê nhà. Sau này đi mỏi chân ở đâu, cứ quay về gốc đa này nhé.',
+        choices: [
+          { id: 'tea_done_root', textVi: 'Nghe ấm lòng quá bác ạ!', nextNodeId: 'root' },
+          { id: 'tea_done_bye', textVi: 'Cháu cảm ơn bác nhiều lắm.', nextNodeId: null },
+        ],
+      },
+      courier_offer: {
+        id: 'courier_offer',
+        speakerNameVi: 'Bác Năm',
+        speakerTitleVi: 'Chủ quán trà',
         textVi:
-          'Hương sen thoang thoảng quyện với hơi sương thế này mới đúng vị Cố Hương. Sau này đi mỏi chân ở đâu, cứ quay về gốc đa này bác luôn chừa cho cháu một chén.',
+          'Bác có bức thư gia đình muốn gửi vào Trạm Dịch Nam Bộ tận phương Nam. Cháu cầm giúp bác ghé Quán Trọ Đêm Mưa đóng dấu với Bà Chủ Trọ, rồi giao tận tay Trạm Trưởng Minh nhé? Bác gửi cháu 120 xu thù lao!',
         choices: [
           {
-            id: 'tea_done_root',
-            textVi: 'Nghe ấm lòng quá bác ạ!',
-            nextNodeId: 'root',
+            id: 'accept_courier',
+            textVi: 'Cháu nhận bức thư Thiên Lý này! Nhất định giao tận nơi.',
+            nextNodeId: 'courier_accepted',
+            onSelectAction: { type: 'start_quest', questId: 'q_courier_letter' },
           },
-          {
-            id: 'tea_done_bye',
-            textVi: 'Cháu cảm ơn bác nhiều lắm.',
-            nextNodeId: null,
-          },
+          { id: 'later_courier', textVi: 'Để cháu chuẩn bị thêm hành trang rồi quay lại nhận nhé.', nextNodeId: 'root' },
+        ],
+      },
+      courier_accepted: {
+        id: 'courier_accepted',
+        speakerNameVi: 'Bác Năm',
+        speakerTitleVi: 'Chủ quán trà',
+        textVi: 'Chân cứng đá mềm nhé cháu! Đi qua Đài Vọng Cổ và Nhà Rường Cố Đô là tới Quán Trọ Đêm Mưa, sau đó xuôi Nam tới Trạm Dịch.',
+        choices: [{ id: 'courier_acc_bye', textVi: 'Cháu lên đường ngay đây!', nextNodeId: null }],
+      },
+      courier_active: {
+        id: 'courier_active',
+        speakerNameVi: 'Bác Năm',
+        speakerTitleVi: 'Chủ quán trà',
+        textVi: 'Nhớ ghé Bà Chủ Trọ tại Quán Trọ Đêm Mưa để đóng dấu thư trước khi tới Trạm Trưởng Minh ở Trạm Dịch Nam Bộ nhé!',
+        choices: [
+          { id: 'courier_act_back', textVi: 'Cháu nhớ rồi, cảm ơn bác.', nextNodeId: 'root' },
+          { id: 'courier_act_bye', textVi: 'Cháu đi tiếp đây ạ.', nextNodeId: null },
         ],
       },
       conquer_info: {
@@ -165,32 +209,10 @@ export const DIALOGUE_GRAPHS: Record<NpcId, DialogueGraph> = {
         speakerNameVi: 'Bác Năm',
         speakerTitleVi: 'Chủ quán trà',
         textVi:
-          'Thung lũng Đại Thung Lũng có mười danh thắng gắn với mười bia đá ký ức: Làng An Yên, Cầu Đá Rêu, Bến Đò Chiều, Đồi Lúa Vàng, Rừng Trúc Sương, Chùa Cổ Đỉnh Mây, Đài Vọng Cổ, Chợ Phiên Ven Sông, Thác Bạc Khe Đá và Vườn Đào Thư Các.',
+          'Thiên Lý Việt Nam trải rộng 24 danh thắng qua Bắc – Trung – Nam và non cao: từ Làng An Yên, Đình Làng Cổ, Làng Gốm Bát Tràng, Miếu Cổ Sương Mù tới phố Hội đèn lồng, Tháp Cổ Chăm Pa, Chợ Nổi Miền Tây và Vịnh Biển Ngọc.',
         choices: [
-          {
-            id: 'conquer_more',
-            textVi: 'Trên Đài Vọng Cổ có gì đặc biệt ạ?',
-            nextNodeId: 'conquer_beacon_hint',
-          },
-          {
-            id: 'conquer_back',
-            textVi: 'Cháu sẽ đi ngắm hết từng nơi một.',
-            nextNodeId: 'root',
-          },
-        ],
-      },
-      conquer_beacon_hint: {
-        id: 'conquer_beacon_hint',
-        speakerNameVi: 'Bác Năm',
-        speakerTitleVi: 'Chủ quán trà',
-        textVi:
-          'Đài Vọng Cổ nằm phía Nam, đường đi qua Đồi Lúa Vàng hoặc thẳng từ làng leo dốc. Khi cháu đi hết 10 nơi và thắp sáng ngọn đèn trên đỉnh ấy, bầu trời đêm sẽ sáng bừng đèn hoa đăng.',
-        choices: [
-          {
-            id: 'conquer_bye',
-            textVi: 'Cháu mong chờ khoảnh khắc ấy lắm!',
-            nextNodeId: null,
-          },
+          { id: 'conquer_back', textVi: 'Cháu sẽ đi ngắm hết từng nơi một.', nextNodeId: 'root' },
+          { id: 'conquer_bye', textVi: 'Hành trình thật đáng mong chờ!', nextNodeId: null },
         ],
       },
       conquer_ready: {
@@ -198,7 +220,7 @@ export const DIALOGUE_GRAPHS: Record<NpcId, DialogueGraph> = {
         speakerNameVi: 'Bác Năm',
         speakerTitleVi: 'Chủ quán trà',
         textVi:
-          'Cháu đã đặt chân tới cả mười danh thắng và thắp sáng ngọn đèn trên đỉnh Đài Vọng Cổ rồi ư? Cả làng ai nấy đều ngước nhìn ánh sáng ấm áp ấy. Để bác thả một chiếc đèn trời chúc phúc cho hành trình của cháu!',
+          'Cháu đã đặt chân tới cả 24 danh thắng và thắp sáng ngọn đèn Đài Vọng Cổ rồi ư? Để bác thả một chiếc đèn trời chúc phúc cho hành trình Thiên Lý vĩ đại này!',
         choices: [
           {
             id: 'complete_conquer',
@@ -212,61 +234,30 @@ export const DIALOGUE_GRAPHS: Record<NpcId, DialogueGraph> = {
         id: 'conquer_done',
         speakerNameVi: 'Bác Năm',
         speakerTitleVi: 'Chủ quán trà',
-        textVi:
-          'Cố Hương mãi mở cửa đón cháu về. Giữa đời nhiều vội vã, nhớ giữ trong lòng chút hương trà và ánh đèn dịu dàng này nhé.',
+        textVi: 'Non sông gấm vóc mãi mở cửa đón cháu về. Giữa đời vội vã, nhớ giữ trong lòng hương trà và ánh đèn dịu dàng này nhé.',
         choices: [
-          {
-            id: 'conquer_done_lantern',
-            textVi: 'Thả thêm một chiếc đèn trời nữa.',
-            nextNodeId: null,
-            onSelectAction: { type: 'release_lantern' },
-          },
-          {
-            id: 'conquer_done_bye',
-            textVi: 'Cảm ơn bác và cả Làng An Yên.',
-            nextNodeId: null,
-          },
+          { id: 'conquer_done_lantern', textVi: 'Thả thêm một chiếc đèn trời nữa.', nextNodeId: null, onSelectAction: { type: 'release_lantern' } },
+          { id: 'conquer_done_bye', textVi: 'Cảm ơn bác và cả Làng An Yên.', nextNodeId: null },
         ],
       },
-      village_lore: {
-        id: 'village_lore',
+      dish_thanks: {
+        id: 'dish_thanks',
         speakerNameVi: 'Bác Năm',
         speakerTitleVi: 'Chủ quán trà',
-        textVi:
-          'Từ thuở tóc còn xanh đã ngồi đây pha trà cho người qua cầu. Có cô Mây dệt lụa hiền lành, chú Ba khéo tay đóng đèn, và thằng bé Lúa hay chạy ngược xuôi ra đồi lúa. Sống chậm thế mà vui!',
-        choices: [
-          {
-            id: 'lore_back',
-            textVi: 'Đúng là một ngôi làng đáng yêu.',
-            nextNodeId: 'root',
-          },
-          {
-            id: 'lore_bye',
-            textVi: 'Cháu chào bác nhé.',
-            nextNodeId: null,
-          },
-        ],
+        textVi: 'Chà, món cháu nấu thơm ngon ấm bụng quá! Quê mình quý nhất là tấm lòng sẻ chia như thế này đấy.',
+        choices: [{ id: 'dish_back', textVi: 'Cháu vui lắm ạ!', nextNodeId: 'root' }],
       },
       tea_rest_done: {
         id: 'tea_rest_done',
         speakerNameVi: 'Bác Năm',
         speakerTitleVi: 'Chủ quán trà',
-        textVi:
-          'Chiều buông màu hổ phách rồi đấy. Giờ này đi dạo ra Cầu Đá Rêu hay Bến Đò Chiều ngắm hoàng hôn là đẹp nhất trần đời!',
-        choices: [
-          {
-            id: 'rest_bye',
-            textVi: 'Cảm ơn bác, cháu đi ngắm chiều đây!',
-            nextNodeId: null,
-          },
-        ],
+        textVi: 'Chiều buông màu hổ phách rồi đấy. Giờ này đi dạo ra Cầu Đá Rêu hay Bến Đò Chiều ngắm hoàng hôn là đẹp nhất!',
+        choices: [{ id: 'rest_bye', textVi: 'Cảm ơn bác, cháu đi ngắm chiều đây!', nextNodeId: null }],
       },
     },
   },
 
-  // =========================================================================
   // 2. CÔ MÂY — Thợ dệt lụa (Làng An Yên)
-  // =========================================================================
   co_may: {
     npcId: 'co_may',
     entryNodeId: 'root',
@@ -275,112 +266,46 @@ export const DIALOGUE_GRAPHS: Record<NpcId, DialogueGraph> = {
         id: 'root',
         speakerNameVi: 'Cô Mây',
         speakerTitleVi: 'Thợ dệt lụa',
-        textVi:
-          'Chào bạn nhé! Nghe tiếng khung cửi lách cách có làm bạn thấy yên bình không? Nắng hôm nay dịu quá, phơi lụa vàng óng cả sân.',
+        textVi: 'Chào bạn nhé! Nghe tiếng khung cửi lách cách có làm bạn thấy yên bình không? Nắng hôm nay dịu quá, phơi lụa vàng óng cả sân.',
         choices: [
-          {
-            id: 'ask_silk',
-            textVi: 'Cô lấy màu đâu mà nhuộm lụa đẹp thế ạ?',
-            nextNodeId: 'silk_colors',
-          },
-          {
-            id: 'ask_neighbors',
-            textVi: 'Cô với Bác Năm hay nói chuyện lắm nhỉ?',
-            nextNodeId: 'neighbors_chat',
-          },
-          {
-            id: 'ask_rest_dawn',
-            textVi: 'Cho cháu ngắm nắng sớm ngày mai được không cô?',
-            nextNodeId: 'dawn_rest',
-            onSelectAction: { type: 'rest_time', targetHour: 6.2 },
-          },
-          {
-            id: 'bye',
-            textVi: 'Cháu chúc cô dệt được nhiều tấm lụa đẹp!',
-            nextNodeId: null,
-          },
+          { id: 'ask_silk', textVi: 'Cô lấy màu đâu mà nhuộm lụa đẹp thế ạ?', nextNodeId: 'silk_colors' },
+          makeShareDishChoice('Cô Mây', 'dish_thanks'),
+          { id: 'ask_rest_dawn', textVi: 'Cho cháu ngắm nắng sớm ngày mai được không cô?', nextNodeId: 'dawn_rest', onSelectAction: { type: 'rest_time', targetHour: 6.2 } },
+          { id: 'bye', textVi: 'Cháu chúc cô dệt được nhiều tấm lụa đẹp!', nextNodeId: null },
         ],
       },
       silk_colors: {
         id: 'silk_colors',
         speakerNameVi: 'Cô Mây',
         speakerTitleVi: 'Thợ dệt lụa',
-        textVi:
-          'Toàn màu từ cỏ cây quanh làng thôi: sắc vàng lấy từ rơm lúa chín trên Đồi Lúa Vàng, xanh ngọc nhờ lá chàm của Bà Tư trong Rừng Trúc Sương, còn màu hồng này là ướp từ cánh sen sớm.',
+        textVi: 'Toàn màu từ cỏ cây thôi: sắc vàng lấy từ rơm lúa chín, xanh ngọc nhờ lá chàm của Bà Tư trong Rừng Trúc Sương, còn hồng phấn ướp từ cánh sen sớm.',
         choices: [
-          {
-            id: 'silk_batu',
-            textVi: 'Rừng Trúc Sương nằm ở hướng nào ạ?',
-            nextNodeId: 'bamboo_dir',
-          },
-          {
-            id: 'silk_back',
-            textVi: 'Màu sắc tự nhiên bao giờ cũng dịu mắt nhất.',
-            nextNodeId: 'root',
-          },
+          { id: 'silk_back', textVi: 'Màu sắc tự nhiên bao giờ cũng dịu mắt nhất.', nextNodeId: 'root' },
+          { id: 'silk_bye', textVi: 'Cảm ơn cô Mây nhé!', nextNodeId: null },
         ],
       },
-      bamboo_dir: {
-        id: 'bamboo_dir',
+      dish_thanks: {
+        id: 'dish_thanks',
         speakerNameVi: 'Cô Mây',
         speakerTitleVi: 'Thợ dệt lụa',
-        textVi:
-          'Bạn cứ đi theo con đường đất hướng Tây Bắc là tới Rừng Trúc Sương. Trong đó mát rượi, tiếng chuông gió với lá trúc xào xạc nghe nhẹ hết cả đầu.',
-        choices: [
-          {
-            id: 'bamboo_bye',
-            textVi: 'Cảm ơn cô Mây nhé!',
-            nextNodeId: null,
-          },
-        ],
-      },
-      neighbors_chat: {
-        id: 'neighbors_chat',
-        speakerNameVi: 'Cô Mây',
-        speakerTitleVi: 'Thợ dệt lụa',
-        textVi:
-          'Haha, làng bé tẹo nên sáng nào cũng gọi nhau uống trà. Bé Lúa thì hay chạy sang đòi nhìn vải màu cầu vồng, còn Chú Ba thỉnh thoảng xin vụn lụa đỏ để bọc viền đèn lồng.',
-        choices: [
-          {
-            id: 'neighbors_back',
-            textVi: 'Ở đây ai cũng thương nhau quá.',
-            nextNodeId: 'root',
-          },
-          {
-            id: 'neighbors_bye',
-            textVi: 'Cháu đi dạo tiếp nhé cô.',
-            nextNodeId: null,
-          },
-        ],
+        textVi: 'Ôi cảm ơn bạn hiền! Ngồi dệt lụa cả buổi được mời món ngon thế này ấm lòng quá đi mất.',
+        choices: [{ id: 'dish_back', textVi: 'Chúc cô luôn vui khỏe!', nextNodeId: 'root' }],
       },
       dawn_rest: {
         id: 'dawn_rest',
         speakerNameVi: 'Cô Mây',
         speakerTitleVi: 'Thợ dệt lụa',
-        textVi:
-          'Sương sớm vừa tan rồi kìa! Ánh bình minh trên Cố Hương mềm như dải lụa mới, chúc bạn một ngày thật thong dong.',
-        choices: [
-          {
-            id: 'dawn_bye',
-            textVi: 'Chào buổi sáng cô Mây!',
-            nextNodeId: null,
-          },
-        ],
+        textVi: 'Sương sớm vừa tan rồi kìa! Chúc bạn một ngày mới thật thong dong.',
+        choices: [{ id: 'dawn_bye', textVi: 'Chào buổi sáng cô Mây!', nextNodeId: null }],
       },
     },
   },
 
-  // =========================================================================
   // 3. CHÚ BA — Thợ mộc & đèn lồng (Làng An Yên)
-  // Step 1 of `q_wharf`: gives lantern oil to the player!
-  // =========================================================================
   chu_ba: {
     npcId: 'chu_ba',
     entryNodeId: (vars, snap) => {
-      if (
-        questStatus(snap, 'q_wharf') === 'active' &&
-        !boolVar(vars, 'chu_ba_gave_oil')
-      ) {
+      if (questStatus(snap, 'q_wharf') === 'active' && !boolVar(vars, 'chu_ba_gave_oil')) {
         return 'give_oil';
       }
       return 'root';
@@ -390,8 +315,7 @@ export const DIALOGUE_GRAPHS: Record<NpcId, DialogueGraph> = {
         id: 'root',
         speakerNameVi: 'Chú Ba',
         speakerTitleVi: 'Thợ mộc & đèn lồng',
-        textVi:
-          'Chào lữ khách! Chú đang vót mấy nan trúc làm đèn lồng. Mùi gỗ mít mới bào thơm lừng cả góc sân phải không?',
+        textVi: 'Chào lữ khách! Chú đang vót mấy nan trúc làm đèn lồng. Mùi gỗ mít mới bào thơm lừng cả góc sân phải không?',
         choices: [
           {
             id: 'ask_oil_hint',
@@ -399,29 +323,16 @@ export const DIALOGUE_GRAPHS: Record<NpcId, DialogueGraph> = {
             nextNodeId: 'oil_general',
             condition: (vars) => !boolVar(vars, 'chu_ba_gave_oil'),
           },
-          {
-            id: 'ask_craft',
-            textVi: 'Chú làm đèn lồng khó không ạ?',
-            nextNodeId: 'lantern_craft',
-          },
-          {
-            id: 'ask_belua',
-            textVi: 'Bé Lúa hay ghé chỗ chú lắm ạ?',
-            nextNodeId: 'belua_story',
-          },
-          {
-            id: 'bye',
-            textVi: 'Cháu chào chú Ba nhé.',
-            nextNodeId: null,
-          },
+          makeShareDishChoice('Chú Ba', 'dish_thanks'),
+          { id: 'ask_craft', textVi: 'Chú làm đèn lồng khó không ạ?', nextNodeId: 'lantern_craft' },
+          { id: 'bye', textVi: 'Cháu chào chú Ba nhé.', nextNodeId: null },
         ],
       },
       give_oil: {
         id: 'give_oil',
         speakerNameVi: 'Chú Ba',
         speakerTitleVi: 'Thợ mộc & đèn lồng',
-        textVi:
-          'À! Ông Hai dưới Bến Đò Chiều nhờ cháu lên lấy dầu trẩu đúng không? Chú ép sẵn hũ dầu mới đây rồi, lửa cháy đượm mà dịu mắt lắm. Cháu mang xuống thắp sáng 3 chiếc đèn trên cầu gỗ nhé!',
+        textVi: 'À! Ông Hai dưới Bến Đò Chiều nhờ cháu lên lấy dầu trẩu đúng không? Chú ép sẵn hũ dầu mới đây rồi. Cháu mang xuống thắp sáng 3 chiếc đèn trên cầu gỗ nhé!',
         choices: [
           {
             id: 'take_oil',
@@ -435,22 +346,14 @@ export const DIALOGUE_GRAPHS: Record<NpcId, DialogueGraph> = {
         id: 'oil_given_confirm',
         speakerNameVi: 'Chú Ba',
         speakerTitleVi: 'Thợ mộc & đèn lồng',
-        textVi:
-          'Đi theo đường hướng Đông Bắc qua Cầu Đá Rêu là tới Bến Đò Chiều. Gửi lời hỏi thăm ông Hai giùm chú nhé!',
-        choices: [
-          {
-            id: 'oil_conf_bye',
-            textVi: 'Cháu nhớ rồi, chào chú!',
-            nextNodeId: null,
-          },
-        ],
+        textVi: 'Đi theo đường hướng Đông Bắc qua Cầu Đá Rêu là tới Bến Đò Chiều. Gửi lời hỏi thăm ông Hai giùm chú nhé!',
+        choices: [{ id: 'oil_conf_bye', textVi: 'Cháu nhớ rồi, chào chú!', nextNodeId: null }],
       },
       oil_general: {
         id: 'oil_general',
         speakerNameVi: 'Chú Ba',
         speakerTitleVi: 'Thợ mộc & đèn lồng',
-        textVi:
-          'Ừ, chú luôn dành sẵn dầu đèn cho ông Hai dưới Bến Đò Chiều. Nếu cháu định ghé bến nước ngắm hoàng hôn thì cầm sẵn một hũ mang xuống giúp ông cũng được nhé!',
+        textVi: 'Chú luôn dành sẵn dầu đèn cho ông Hai dưới Bến Đò Chiều. Nếu cháu định ghé bến thì cầm sẵn một hũ mang xuống giúp ông nhé!',
         choices: [
           {
             id: 'take_oil_early',
@@ -458,57 +361,27 @@ export const DIALOGUE_GRAPHS: Record<NpcId, DialogueGraph> = {
             nextNodeId: 'oil_given_confirm',
             onSelectAction: { type: 'set_var', key: 'chu_ba_gave_oil', value: true },
           },
-          {
-            id: 'skip_oil_early',
-            textVi: 'Để lúc nào gặp ông Hai rồi cháu quay lại hỏi chú sau.',
-            nextNodeId: 'root',
-          },
+          { id: 'skip_oil_early', textVi: 'Để lát gặp ông Hai rồi cháu quay lại hỏi chú.', nextNodeId: 'root' },
         ],
       },
       lantern_craft: {
         id: 'lantern_craft',
         speakerNameVi: 'Chú Ba',
         speakerTitleVi: 'Thợ mộc & đèn lồng',
-        textVi:
-          'Không khó, chỉ cần kiên nhẫn thôi cháu. Nan trúc phải phơi đủ nắng mới dẻo, giấy dó phết nhẹ thì ánh đèn mới tỏa ra vàng ấm chứ không chói mắt.',
-        choices: [
-          {
-            id: 'craft_back',
-            textVi: 'Giống như sống chậm vậy chú nhỉ.',
-            nextNodeId: 'root',
-          },
-          {
-            id: 'craft_bye',
-            textVi: 'Cảm ơn chú chia sẻ!',
-            nextNodeId: null,
-          },
-        ],
+        textVi: 'Nan trúc phơi đủ nắng mới dẻo, giấy dó phết nhẹ thì ánh đèn tỏa ra vàng ấm chứ không chói mắt.',
+        choices: [{ id: 'craft_back', textVi: 'Cảm ơn chú chia sẻ!', nextNodeId: 'root' }],
       },
-      belua_story: {
-        id: 'belua_story',
+      dish_thanks: {
+        id: 'dish_thanks',
         speakerNameVi: 'Chú Ba',
         speakerTitleVi: 'Thợ mộc & đèn lồng',
-        textVi:
-          'Ngày nào thằng bé chẳng ghé! Nó thích chạy ra Đồi Lúa Vàng với cái chong chóng trúc chú làm hồi đầu mùa. Cứ nghe tiếng cười giòn tan của nó là biết làng mình lúc nào cũng tươi vui.',
-        choices: [
-          {
-            id: 'belua_back',
-            textVi: 'Dễ thương quá chú ơi.',
-            nextNodeId: 'root',
-          },
-          {
-            id: 'belua_bye',
-            textVi: 'Cháu chào chú nhé.',
-            nextNodeId: null,
-          },
-        ],
+        textVi: 'Ngon quá cháu ơi! Chú biếu lại ít xu lấy thảo để cháu mua thêm đồ nghề đi đường.',
+        choices: [{ id: 'dish_back', textVi: 'Cháu cảm ơn chú Ba!', nextNodeId: 'root' }],
       },
     },
   },
 
-  // =========================================================================
-  // 4. BÉ LÚA — Đứa trẻ hiếu kỳ (Làng An Yên <-> Đồi Lúa Vàng)
-  // =========================================================================
+  // 4. BÉ LÚA — Đứa trẻ hiếu kỳ (Làng An Yên)
   be_lua: {
     npcId: 'be_lua',
     entryNodeId: 'root',
@@ -517,928 +390,747 @@ export const DIALOGUE_GRAPHS: Record<NpcId, DialogueGraph> = {
         id: 'root',
         speakerNameVi: 'Bé Lúa',
         speakerTitleVi: 'Đứa trẻ hiếu kỳ',
-        textVi:
-          'Ơi ơi chú lữ khách! Cháu đang đếm xem gió thổi chong chóng quay được bao nhiêu vòng nè! Chú đi chơi cùng không?',
+        textVi: 'Ơi ơi chú lữ khách! Cháu đang đếm xem gió thổi chong chóng quay được bao nhiêu vòng nè! Chú đi chơi cùng không?',
         choices: [
-          {
-            id: 'ask_rice',
-            textVi: 'Đồi Lúa Vàng ở đâu thế Bé Lúa?',
-            nextNodeId: 'rice_hill',
-          },
-          {
-            id: 'ask_treasure',
-            textVi: 'Cháu có biết chỗ nào có đồ lạ lấp lánh không?',
-            nextNodeId: 'treasure_hints',
-          },
-          {
-            id: 'ask_temple',
-            textVi: 'Cháu đã từng lên Chùa Cổ chưa?',
-            nextNodeId: 'temple_chat',
-          },
-          {
-            id: 'bye',
-            textVi: 'Cháu chơi vui nhé, nhớ cẩn thận kẻo ngã!',
-            nextNodeId: null,
-          },
+          { id: 'ask_rice', textVi: 'Đồi Lúa Vàng với Đình Làng ở đâu thế Bé Lúa?', nextNodeId: 'rice_hill' },
+          makeShareDishChoice('Bé Lúa', 'dish_thanks'),
+          { id: 'bye', textVi: 'Cháu chơi vui nhé, nhớ cẩn thận kẻo ngã!', nextNodeId: null },
         ],
       },
       rice_hill: {
         id: 'rice_hill',
         speakerNameVi: 'Bé Lúa',
         speakerTitleVi: 'Đứa trẻ hiếu kỳ',
-        textVi:
-          'Ở hướng Tây Nam ngay sau làng đó ạ! Đường đi êm lắm, tới nơi là thấy mấy bậc ruộng vàng rực như nắng luôn. Ở đó còn có cái chòi gỗ ngồi hóng gió mát cực kỳ!',
-        choices: [
-          {
-            id: 'rice_back',
-            textVi: 'Nghe thích quá, lát nữa anh/chú ghé xem.',
-            nextNodeId: 'root',
-          },
-          {
-            id: 'rice_bye',
-            textVi: 'Cảm ơn Bé Lúa nhé!',
-            nextNodeId: null,
-          },
-        ],
+        textVi: 'Đình Làng Cổ ở ngay phía Tây Bắc có cây đu cao ơi là cao! Còn Đồi Lúa Vàng đi theo đường đất sang Tây Nam là thấy sóng lúa vàng rực luôn ạ!',
+        choices: [{ id: 'rice_back', textVi: 'Cảm ơn Bé Lúa nhiều nhé!', nextNodeId: 'root' }],
       },
-      treasure_hints: {
-        id: 'treasure_hints',
+      dish_thanks: {
+        id: 'dish_thanks',
         speakerNameVi: 'Bé Lúa',
         speakerTitleVi: 'Đứa trẻ hiếu kỳ',
-        textVi:
-          'Có nha! Cháu thấy mấy chiếc chuông gió phát sáng ở Rừng Trúc với mái hiên làng, còn ven sông có hoa sen lấp lánh đẹp ơi là đẹp! Chú để ý nhìn ánh sáng vàng nhỏ là thấy liền à.',
-        choices: [
-          {
-            id: 'hint_back',
-            textVi: 'Bí mật tuyệt vời đấy, cảm ơn cháu!',
-            nextNodeId: 'root',
-          },
-          {
-            id: 'hint_bye',
-            textVi: 'Cháu đi tìm thử đây.',
-            nextNodeId: null,
-          },
-        ],
-      },
-      temple_chat: {
-        id: 'temple_chat',
-        speakerNameVi: 'Bé Lúa',
-        speakerTitleVi: 'Đứa trẻ hiếu kỳ',
-        textVi:
-          'Cháu chưa leo lên tận đỉnh đâu, nhưng mỗi chiều vẫn nghe tiếng chuông ở Chùa Cổ Đỉnh Mây ngân boong... boong... xa lắm! Nghe xong là hết muốn nghịch luôn á.',
-        choices: [
-          {
-            id: 'temple_back',
-            textVi: 'Haha, chuông chùa thật kỳ diệu.',
-            nextNodeId: 'root',
-          },
-          {
-            id: 'temple_bye',
-            textVi: 'Tạm biệt Bé Lúa nhé!',
-            nextNodeId: null,
-          },
-        ],
+        textVi: 'Oa, ngon tuyệt cú mèo luôn! Em cảm ơn anh/chị nhiều lắm ạ!',
+        choices: [{ id: 'dish_back', textVi: 'Ăn chậm thôi kẻo nghẹn nhé!', nextNodeId: 'root' }],
       },
     },
   },
 
-  // =========================================================================
   // 5. ÔNG HAI — Người lái đò (Bến Đò Chiều)
-  // Quest giver for `q_wharf` (Ánh Đèn Bến Đò)
-  // =========================================================================
   ong_hai: {
     npcId: 'ong_hai',
-    entryNodeId: (_vars, snap) => {
-      if (questStatus(snap, 'q_wharf') === 'ready') return 'wharf_ready';
-      return 'root';
-    },
+    entryNodeId: (_vars, snap) => (questStatus(snap, 'q_wharf') === 'ready' ? 'wharf_ready' : 'root'),
     nodes: {
       root: {
         id: 'root',
         speakerNameVi: 'Ông Hai',
         speakerTitleVi: 'Người lái đò',
-        textVi:
-          'Mặt sông chiều nay phẳng lặng như gương soi. Ngồi trên cầu gỗ này nhìn dòng nước trôi, bao nhiêu phiền muộn cũng trôi theo hết.',
+        textVi: 'Mặt sông chiều nay phẳng lặng như gương soi. Ngồi trên cầu gỗ này nhìn dòng nước trôi, bao phiền muộn cũng trôi theo hết.',
         choices: [
-          {
-            id: 'offer_wharf',
-            textVi: 'Sao mấy chiếc đèn trên bến chưa sáng hả ông?',
-            nextNodeId: 'wharf_offer',
-            condition: (_v, s) => questStatus(s, 'q_wharf') === 'available',
-          },
-          {
-            id: 'check_wharf',
-            textVi: 'Về chuyện thắp đèn bến đò ấy ạ...',
-            nextNodeId: 'wharf_active',
-            condition: (_v, s) => questStatus(s, 'q_wharf') === 'active',
-          },
-          {
-            id: 'ask_river',
-            textVi: 'Ông chèo đò ở bến này lâu chưa?',
-            nextNodeId: 'river_lore',
-          },
-          {
-            id: 'rest_dusk',
-            textVi: 'Ngồi nghe nước vỗ mạn thuyền tới tối nhé ông.',
-            nextNodeId: 'wharf_night',
-            onSelectAction: { type: 'rest_time', targetHour: 20.0 },
-          },
-          {
-            id: 'bye',
-            textVi: 'Cháu chào ông Hai ạ.',
-            nextNodeId: null,
-          },
+          { id: 'offer_wharf', textVi: 'Sao mấy chiếc đèn trên bến chưa sáng hả ông?', nextNodeId: 'wharf_offer', condition: (_v, s) => questStatus(s, 'q_wharf') === 'available' },
+          { id: 'check_wharf', textVi: 'Về chuyện thắp đèn bến đò ấy ạ...', nextNodeId: 'wharf_active', condition: (_v, s) => questStatus(s, 'q_wharf') === 'active' },
+          makeShareDishChoice('Ông Hai', 'dish_thanks'),
+          { id: 'open_wish', textVi: 'Cháu muốn thả đèn hoa đăng viết điều ước.', nextNodeId: null, onSelectAction: { type: 'open_activity', activity: 'lantern_wish' } },
+          { id: 'rest_dusk', textVi: 'Ngồi nghe nước vỗ mạn thuyền tới tối nhé ông.', nextNodeId: 'wharf_night', onSelectAction: { type: 'rest_time', targetHour: 20.0 } },
+          { id: 'bye', textVi: 'Cháu chào ông Hai ạ.', nextNodeId: null },
         ],
       },
       wharf_offer: {
         id: 'wharf_offer',
         speakerNameVi: 'Ông Hai',
         speakerTitleVi: 'Người lái đò',
-        textVi:
-          'Đêm qua sương xuống dày, mấy chiếc đèn lồng trên bến cạn sạch dầu rồi. Cháu giúp ông ghé hỏi Chú Ba ở Làng An Yên xin hũ dầu mới, rồi về thắp sáng 3 chiếc đèn dọc Bến Đò Chiều nhé?',
+        textVi: 'Đêm qua sương xuống dày, mấy chiếc đèn trên bến cạn sạch dầu rồi. Cháu ghé hỏi Chú Ba ở Làng An Yên xin hũ dầu mới rồi về thắp sáng 3 chiếc đèn dọc Bến Đò Chiều nhé?',
         choices: [
-          {
-            id: 'accept_wharf',
-            textVi: 'Dạ được ạ, cháu sẽ thắp sáng cả bến đò cho ông!',
-            nextNodeId: 'wharf_accepted',
-            onSelectAction: { type: 'start_quest', questId: 'q_wharf' },
-          },
-          {
-            id: 'decline_wharf',
-            textVi: 'Lát nữa cháu ngắm sông xong sẽ quay lại nhận lời nhé.',
-            nextNodeId: 'root',
-          },
+          { id: 'accept_wharf', textVi: 'Dạ được ạ, cháu sẽ thắp sáng cả bến đò cho ông!', nextNodeId: 'wharf_accepted', onSelectAction: { type: 'start_quest', questId: 'q_wharf' } },
+          { id: 'decline_wharf', textVi: 'Lát nữa cháu ngắm sông xong sẽ quay lại nhận lời nhé.', nextNodeId: 'root' },
         ],
       },
       wharf_accepted: {
         id: 'wharf_accepted',
         speakerNameVi: 'Ông Hai',
         speakerTitleVi: 'Người lái đò',
-        textVi:
-          'Cảm ơn cháu nhiều lắm. Chú Ba ở ngay Làng An Yên, còn 4 chiếc đèn nằm dọc trên cầu gỗ và đầu bến. Thắp sáng đủ 3 chiếc là cả khúc sông rực ấm rồi.',
-        choices: [
-          {
-            id: 'wharf_acc_bye',
-            textVi: 'Cháu đi ngay đây ông!',
-            nextNodeId: null,
-          },
-        ],
+        textVi: 'Chú Ba ở ngay Làng An Yên, còn 4 chiếc đèn nằm dọc trên cầu gỗ và đầu bến. Thắp sáng đủ 3 chiếc là cả khúc sông rực ấm rồi.',
+        choices: [{ id: 'wharf_acc_bye', textVi: 'Cháu đi ngay đây ông!', nextNodeId: null }],
       },
       wharf_active: {
         id: 'wharf_active',
         speakerNameVi: 'Ông Hai',
         speakerTitleVi: 'Người lái đò',
-        textVi:
-          'Cháu nhớ ghé gặp Chú Ba ở Làng An Yên lấy dầu trẩu rồi quay lại bấm E thắp sáng 3 chiếc đèn lồng dọc cầu gỗ nhé.',
+        textVi: 'Cháu nhớ ghé gặp Chú Ba ở Làng An Yên lấy dầu trẩu rồi bấm E thắp sáng 3 chiếc đèn lồng dọc cầu gỗ nhé.',
         choices: [
-          {
-            id: 'wharf_act_oil_ok',
-            textVi: 'Cháu đã nhận dầu của Chú Ba rồi, giờ ra thắp đèn thôi!',
-            nextNodeId: 'wharf_oil_ready',
-            condition: (vars) => boolVar(vars, 'chu_ba_gave_oil'),
-          },
-          {
-            id: 'wharf_act_count',
-            textVi: 'Cháu đã thắp được mấy chiếc rồi nhỉ?',
-            nextNodeId: 'wharf_progress_note',
-          },
-          {
-            id: 'wharf_act_bye',
-            textVi: 'Dạ, để cháu làm ngay đây ạ.',
-            nextNodeId: null,
-          },
+          { id: 'wharf_act_oil_ok', textVi: 'Cháu nhận dầu của Chú Ba rồi, giờ ra thắp đèn thôi!', nextNodeId: 'wharf_oil_ready', condition: (vars) => boolVar(vars, 'chu_ba_gave_oil') },
+          { id: 'wharf_act_count', textVi: 'Cháu để ý mấy cột đèn dọc bến nhé.', nextNodeId: 'root', condition: (vars) => numVar(vars, 'lantern_count') >= 0 },
+          { id: 'wharf_act_bye', textVi: 'Dạ, để cháu làm ngay đây ạ.', nextNodeId: null },
         ],
       },
       wharf_oil_ready: {
         id: 'wharf_oil_ready',
         speakerNameVi: 'Ông Hai',
         speakerTitleVi: 'Người lái đò',
-        textVi:
-          'Tốt quá! Hũ dầu của chú Ba thơm mùi gỗ mít lắm. Cháu đi dọc cầu gỗ thắp đủ 3 chiếc đèn là bến đò ấm ngay.',
-        choices: [
-          { id: 'wharf_oil_bye', textVi: 'Cháu đi thắp đèn ngay ạ.', nextNodeId: null },
-        ],
-      },
-      wharf_progress_note: {
-        id: 'wharf_progress_note',
-        speakerNameVi: 'Ông Hai',
-        speakerTitleVi: 'Người lái đò',
-        textVi:
-          'Mấy cột đèn ngay trên cầu gỗ trước mặt ông đấy, cháu cứ đi dọc ra mũi bến sẽ thấy rõ từng chiếc.',
-        choices: [
-          {
-            id: 'wharf_prog_back',
-            textVi: 'Cảm ơn ông nhắc cháu.',
-            nextNodeId: 'root',
-            condition: (vars) => numVar(vars, 'lantern_count') >= 0,
-          },
-        ],
+        textVi: 'Tốt quá! Hũ dầu của chú Ba thơm mùi gỗ mít lắm. Cháu đi dọc cầu gỗ thắp đủ 3 chiếc đèn là bến đò ấm ngay.',
+        choices: [{ id: 'wharf_oil_bye', textVi: 'Cháu đi thắp đèn ngay ạ.', nextNodeId: null }],
       },
       wharf_ready: {
         id: 'wharf_ready',
         speakerNameVi: 'Ông Hai',
         speakerTitleVi: 'Người lái đò',
-        textVi:
-          'Chà... nhìn kìa lữ khách! Ba ánh đèn vàng ấm soi xuống mặt nước long lanh quá. Lâu rồi Bến Đò Chiều mới đẹp và yên bình đến thế. Ông thả một chiếc đèn trời cảm ơn cháu nhé!',
+        textVi: 'Nhìn kìa lữ khách! Ba ánh đèn vàng ấm soi xuống mặt nước long lanh quá. Ông thả một chiếc đèn trời cảm ơn cháu nhé!',
         choices: [
-          {
-            id: 'complete_wharf',
-            textVi: 'Cùng ông Hai ngắm ánh đèn trên mặt sông.',
-            nextNodeId: 'wharf_done',
-            onSelectAction: { type: 'complete_quest', questId: 'q_wharf' },
-          },
+          { id: 'complete_wharf', textVi: 'Cùng ông Hai ngắm ánh đèn trên mặt sông (+50 xu).', nextNodeId: 'wharf_done', onSelectAction: { type: 'complete_quest', questId: 'q_wharf' } },
         ],
       },
       wharf_done: {
         id: 'wharf_done',
         speakerNameVi: 'Ông Hai',
         speakerTitleVi: 'Người lái đò',
-        textVi:
-          'Có ánh đèn dẫn lối thì dù trời tối thế nào lòng người vẫn thấy gần nhà. Cảm ơn cháu nhiều lắm!',
+        textVi: 'Có ánh đèn dẫn lối thì dù trời tối thế nào lòng người vẫn thấy gần nhà. Cảm ơn cháu nhiều lắm!',
         choices: [
-          {
-            id: 'wharf_done_lantern',
-            textVi: 'Thả một chiếc đèn trời bên bến sông.',
-            nextNodeId: null,
-            onSelectAction: { type: 'release_lantern' },
-          },
-          {
-            id: 'wharf_done_bye',
-            textVi: 'Cháu chào ông Hai nhé.',
-            nextNodeId: null,
-          },
+          { id: 'wharf_done_lantern', textVi: 'Thả một chiếc đèn trời bên bến sông.', nextNodeId: null, onSelectAction: { type: 'release_lantern' } },
+          { id: 'wharf_done_bye', textVi: 'Cháu chào ông Hai nhé.', nextNodeId: null },
         ],
       },
-      river_lore: {
-        id: 'river_lore',
+      dish_thanks: {
+        id: 'dish_thanks',
         speakerNameVi: 'Ông Hai',
         speakerTitleVi: 'Người lái đò',
-        textVi:
-          'Hơn bốn chục mùa nước nổi rồi cháu ạ. Con sông này chảy qua Cầu Đá Rêu nối đôi bờ, hiền hòa quanh năm. Chiều nào đom đóm cũng bay dọc bờ lau trông như dải ngân hà rơi xuống mặt nước.',
-        choices: [
-          {
-            id: 'river_back',
-            textVi: 'Nghe thơ mộng quá ông ạ.',
-            nextNodeId: 'root',
-          },
-          {
-            id: 'river_bye',
-            textVi: 'Cháu chào ông đi ngắm sông tiếp.',
-            nextNodeId: null,
-          },
-        ],
+        textVi: 'Ngồi bến sông gió lạnh được bát ăn nóng của cháu ấm cả người!',
+        choices: [{ id: 'dish_back', textVi: 'Ông ăn ngon miệng ạ!', nextNodeId: 'root' }],
       },
       wharf_night: {
         id: 'wharf_night',
         speakerNameVi: 'Ông Hai',
         speakerTitleVi: 'Người lái đò',
-        textVi:
-          'Màn đêm buông xuống êm quá. Đom đóm bắt đầu sáng lên ngoài bụi lau kia rồi đấy cháu.',
-        choices: [
-          { id: 'night_bye', textVi: 'Đẹp thật ông ạ!', nextNodeId: null },
-        ],
+        textVi: 'Màn đêm buông xuống êm quá. Đom đóm bắt đầu sáng lên ngoài bụi lau kia rồi đấy cháu.',
+        choices: [{ id: 'night_bye', textVi: 'Đẹp thật ông ạ!', nextNodeId: null }],
       },
     },
   },
 
-  // =========================================================================
   // 6. BÀ TƯ — Thầy thuốc (Rừng Trúc Sương)
-  // Quest giver for `q_herbs` (Thảo Dược Trong Sương)
-  // =========================================================================
   ba_tu: {
     npcId: 'ba_tu',
-    entryNodeId: (_vars, snap) => {
-      if (questStatus(snap, 'q_herbs') === 'ready') return 'herbs_ready';
-      return 'root';
-    },
+    entryNodeId: (_vars, snap) => (questStatus(snap, 'q_herbs') === 'ready' ? 'herbs_ready' : 'root'),
     nodes: {
       root: {
         id: 'root',
         speakerNameVi: 'Bà Tư',
         speakerTitleVi: 'Thầy thuốc',
-        textVi:
-          'Vào trong bóng trúc nghỉ chân đi cháu. Sương sớm ở Rừng Trúc Sương thấm vào hơi thở mát và lành lắm.',
+        textVi: 'Vào trong bóng trúc nghỉ chân đi cháu. Sương sớm ở Rừng Trúc Sương thấm vào hơi thở mát và lành lắm.',
         choices: [
-          {
-            id: 'offer_herbs',
-            textVi: 'Bà đang tìm hái loại thảo dược gì thế ạ?',
-            nextNodeId: 'herbs_offer',
-            condition: (_v, s) => questStatus(s, 'q_herbs') === 'available',
-          },
-          {
-            id: 'check_herbs',
-            textVi: 'Cháu đang tìm thảo dược trong sương cho bà đây ạ.',
-            nextNodeId: 'herbs_active',
-            condition: (_v, s) => questStatus(s, 'q_herbs') === 'active',
-          },
-          {
-            id: 'ask_bamboo',
-            textVi: 'Sao Rừng Trúc Sương lại yên ắng đến vậy hả bà?',
-            nextNodeId: 'bamboo_lore',
-          },
-          {
-            id: 'bye',
-            textVi: 'Cháu chào bà Tư nhé.',
-            nextNodeId: null,
-          },
+          { id: 'offer_herbs', textVi: 'Bà đang tìm hái loại thảo dược gì thế ạ?', nextNodeId: 'herbs_offer', condition: (_v, s) => questStatus(s, 'q_herbs') === 'available' },
+          { id: 'check_herbs', textVi: 'Cháu đang tìm thảo dược trong sương cho bà đây ạ.', nextNodeId: 'herbs_active', condition: (_v, s) => questStatus(s, 'q_herbs') === 'active' },
+          makeShareDishChoice('Bà Tư', 'dish_thanks'),
+          { id: 'bye', textVi: 'Cháu chào bà Tư nhé.', nextNodeId: null },
         ],
       },
       herbs_offer: {
         id: 'herbs_offer',
         speakerNameVi: 'Bà Tư',
         speakerTitleVi: 'Thầy thuốc',
-        textVi:
-          'Lưng bà dạo này hơi mỏi, khó đi xa. Quanh Rừng Trúc Sương, Đồi Lúa Vàng và chân Chùa Cổ có 4 nhánh thảo dược quý — Trà Shan Tuyết, Bạc Hà, Cỏ Mật và Cúc Dại. Cháu nhặt giúp bà được không?',
+        textVi: 'Quanh Rừng Trúc Sương, Đồi Lúa Vàng và chân Chùa Cổ có nhiều nhánh thảo dược quý. Cháu nhặt giúp bà 4 nhánh được không?',
         choices: [
-          {
-            id: 'accept_herbs',
-            textVi: 'Dạ được ạ, cháu sẽ gom đủ 4 nhánh về cho bà!',
-            nextNodeId: 'herbs_accepted',
-            onSelectAction: { type: 'start_quest', questId: 'q_herbs' },
-          },
-          {
-            id: 'decline_herbs',
-            textVi: 'Để cháu dạo thêm một chút rồi quay lại giúp bà nhé.',
-            nextNodeId: 'root',
-          },
+          { id: 'accept_herbs', textVi: 'Dạ được ạ, cháu sẽ gom đủ 4 nhánh về cho bà!', nextNodeId: 'herbs_accepted', onSelectAction: { type: 'start_quest', questId: 'q_herbs' } },
+          { id: 'decline_herbs', textVi: 'Để cháu dạo thêm một chút rồi quay lại giúp bà nhé.', nextNodeId: 'root' },
         ],
       },
       herbs_accepted: {
         id: 'herbs_accepted',
         speakerNameVi: 'Bà Tư',
         speakerTitleVi: 'Thầy thuốc',
-        textVi:
-          'Thảo dược thường mọc ngay dưới tán trúc và bên đường đá, tỏa ánh sáng ngọc dịu nhẹ. Nhặt đủ 4 nhánh thì quay về am trúc bà pha trà mời nhé.',
-        choices: [
-          {
-            id: 'herbs_acc_bye',
-            textVi: 'Dạ, cháu đi tìm ngay đây ạ!',
-            nextNodeId: null,
-          },
-        ],
+        textVi: 'Thảo dược tỏa ánh sáng ngọc dịu nhẹ dưới tán trúc và ven đường đá. Nhặt đủ 4 nhánh thì quay về am trúc bà mời trà nhé.',
+        choices: [{ id: 'herbs_acc_bye', textVi: 'Dạ, cháu đi tìm ngay đây ạ!', nextNodeId: null }],
       },
       herbs_active: {
         id: 'herbs_active',
         speakerNameVi: 'Bà Tư',
         speakerTitleVi: 'Thầy thuốc',
-        textVi:
-          'Hai nhánh nằm ngay trong Rừng Trúc Sương, một nhánh ở Đồi Lúa Vàng và một nhánh gần chân Chùa Cổ Đỉnh Mây. Cứ thong thả tìm thôi cháu.',
-        choices: [
-          {
-            id: 'herbs_act_back',
-            textVi: 'Cháu hỏi bà chuyện khác chút nhé.',
-            nextNodeId: 'root',
-          },
-          {
-            id: 'herbs_act_bye',
-            textVi: 'Cháu đi hái tiếp ngay đây.',
-            nextNodeId: null,
-          },
-        ],
+        textVi: 'Cháu cứ thong thả tìm quanh Rừng Trúc, Miếu Cổ, Đồi Lúa và chân Chùa Cổ nhé.',
+        choices: [{ id: 'herbs_act_bye', textVi: 'Cháu đi hái tiếp ngay đây.', nextNodeId: null }],
       },
       herbs_ready: {
         id: 'herbs_ready',
         speakerNameVi: 'Bà Tư',
         speakerTitleVi: 'Thầy thuốc',
-        textVi:
-          'Ôi thơm quá! Đủ cả bốn vị thảo dược còn tươi nguyên sương sớm. Bà cảm ơn tấm lòng thơm thảo của cháu, mời cháu chén nước lá mát dịu này nhé!',
+        textVi: 'Ôi thơm quá! Đủ cả bốn vị thảo dược tươi nguyên sương sớm. Bà cảm ơn cháu nhiều lắm!',
         choices: [
-          {
-            id: 'complete_herbs',
-            textVi: 'Gửi bà Tư 4 nhánh thảo dược quý.',
-            nextNodeId: 'herbs_done',
-            onSelectAction: { type: 'complete_quest', questId: 'q_herbs' },
-          },
+          { id: 'complete_herbs', textVi: 'Gửi bà Tư 4 nhánh thảo dược quý (+50 xu).', nextNodeId: 'herbs_done', onSelectAction: { type: 'complete_quest', questId: 'q_herbs' } },
         ],
       },
       herbs_done: {
         id: 'herbs_done',
         speakerNameVi: 'Bà Tư',
         speakerTitleVi: 'Thầy thuốc',
-        textVi:
-          'Bà sẽ phơi một phần gửi sang Bác Năm pha trà, phần còn lại cất vào túi thơm tặng làng. Chúc cháu bước chân đi đâu cũng nhẹ nhàng bình an.',
-        choices: [
-          {
-            id: 'herbs_done_back',
-            textVi: 'Cảm ơn bà nhiều lắm ạ!',
-            nextNodeId: 'root',
-          },
-          {
-            id: 'herbs_done_bye',
-            textVi: 'Cháu chào bà Tư đi tiếp nhé.',
-            nextNodeId: null,
-          },
-        ],
+        textVi: 'Chúc cháu bước chân đi đâu cũng nhẹ nhàng bình an.',
+        choices: [{ id: 'herbs_done_bye', textVi: 'Cháu chào bà Tư đi tiếp nhé.', nextNodeId: null }],
       },
-      bamboo_lore: {
-        id: 'bamboo_lore',
+      dish_thanks: {
+        id: 'dish_thanks',
         speakerNameVi: 'Bà Tư',
         speakerTitleVi: 'Thầy thuốc',
-        textVi:
-          'Trúc mọc dày chắn bớt gió lớn, chỉ chừa lại tiếng lá chạm nhau khe khẽ. Khi lòng thấy ồn ào quá, cứ đứng yên đây nghe gió qua ba hơi thở là thấy lòng trong lại ngay.',
-        choices: [
-          { id: 'bamboo_back', textVi: 'Lời bà dịu quá.', nextNodeId: 'root' },
-          { id: 'bamboo_bye', textVi: 'Cháu cảm ơn bà.', nextNodeId: null },
-        ],
+        textVi: 'Chà, món này vừa ngon vừa bổ dưỡng! Bà cảm ơn tấm lòng hiếu khách của cháu nhé.',
+        choices: [{ id: 'dish_back', textVi: 'Cháu mừng bà thích ạ!', nextNodeId: 'root' }],
       },
     },
   },
 
-  // =========================================================================
   // 7. TIỂU SƯ TỊNH TÂM — Chú tiểu giữ chùa (Chùa Cổ Đỉnh Mây)
-  // Quest giver for `q_bell` (Tiếng Chuông Đỉnh Mây)
-  // =========================================================================
   tieu_su: {
     npcId: 'tieu_su',
-    entryNodeId: (_vars, snap) => {
-      if (questStatus(snap, 'q_bell') === 'ready') return 'bell_ready';
-      return 'root';
-    },
+    entryNodeId: (_vars, snap) => (questStatus(snap, 'q_bell') === 'ready' ? 'bell_ready' : 'root'),
     nodes: {
       root: {
         id: 'root',
         speakerNameVi: 'Tiểu Sư Tịnh Tâm',
         speakerTitleVi: 'Chú tiểu giữ chùa',
-        textVi:
-          'A di đà Phật. Thí chủ leo lên tận sân Chùa Cổ Đỉnh Mây chắc hẳn đã mỏi chân. Mời thí chủ hít một hơi hương trầm cho tĩnh tâm.',
+        textVi: 'A di đà Phật. Thí chủ leo lên tận sân Chùa Cổ Đỉnh Mây chắc hẳn đã mỏi chân. Mời thí chủ vào chính điện thắp hương hoặc xin quẻ bình an.',
         choices: [
-          {
-            id: 'offer_bell',
-            textVi: 'Con có thể thỉnh chiếc chuông lớn kia không ạ?',
-            nextNodeId: 'bell_offer',
-            condition: (_v, s) => questStatus(s, 'q_bell') === 'available',
-          },
-          {
-            id: 'check_bell',
-            textVi: 'Con chuẩn bị ra thỉnh Đại Hồng Chung đây ạ.',
-            nextNodeId: 'bell_active',
-            condition: (_v, s) => questStatus(s, 'q_bell') === 'active',
-          },
-          {
-            id: 'ask_peace',
-            textVi: 'Làm sao để giữ lòng bình yên như ở trên chùa này ạ?',
-            nextNodeId: 'peace_lore',
-          },
-          {
-            id: 'bye',
-            textVi: 'Con chào Tiểu Sư ạ.',
-            nextNodeId: null,
-          },
+          { id: 'offer_bell', textVi: 'Con có thể thỉnh chiếc chuông lớn kia không ạ?', nextNodeId: 'bell_offer', condition: (_v, s) => questStatus(s, 'q_bell') === 'available' },
+          { id: 'check_bell', textVi: 'Con chuẩn bị ra thỉnh Đại Hồng Chung đây ạ.', nextNodeId: 'bell_active', condition: (_v, s) => questStatus(s, 'q_bell') === 'active' },
+          { id: 'open_fortune', textVi: 'Con xin gieo một quẻ xăm cầu bình an.', nextNodeId: null, onSelectAction: { type: 'open_activity', activity: 'fortune' } },
+          makeShareDishChoice('Tiểu Sư', 'dish_thanks'),
+          { id: 'bye', textVi: 'Con chào Tiểu Sư ạ.', nextNodeId: null },
         ],
       },
       bell_offer: {
         id: 'bell_offer',
         speakerNameVi: 'Tiểu Sư Tịnh Tâm',
         speakerTitleVi: 'Chú tiểu giữ chùa',
-        textVi:
-          'Duyên lành lắm ạ! Sư phụ dặn hôm nay người có lòng tĩnh ghé qua hãy thỉnh một tiếng Đại Hồng Chung cầu bình an cho cả thung lũng. Thí chủ có nguyện thỉnh chuông không?',
+        textVi: 'Duyên lành lắm ạ! Thí chủ hãy thỉnh một tiếng Đại Hồng Chung cầu bình an cho khắp non sông nhé.',
         choices: [
-          {
-            id: 'accept_bell',
-            textVi: 'Vâng, con xin nguyện thỉnh một tiếng chuông bình an.',
-            nextNodeId: 'bell_accepted',
-            onSelectAction: { type: 'start_quest', questId: 'q_bell' },
-          },
-          {
-            id: 'decline_bell',
-            textVi: 'Để con ngắm sân chùa thêm một chút rồi quay lại nhé.',
-            nextNodeId: 'root',
-          },
+          { id: 'accept_bell', textVi: 'Vâng, con xin nguyện thỉnh một tiếng chuông bình an.', nextNodeId: 'bell_accepted', onSelectAction: { type: 'start_quest', questId: 'q_bell' } },
+          { id: 'decline_bell', textVi: 'Để con ngắm sân chùa thêm một chút rồi quay lại nhé.', nextNodeId: 'root' },
         ],
       },
       bell_accepted: {
         id: 'bell_accepted',
         speakerNameVi: 'Tiểu Sư Tịnh Tâm',
         speakerTitleVi: 'Chú tiểu giữ chùa',
-        textVi:
-          'Gác chuông nằm ngay phía phải sân chùa. Thí chủ lại gần và bấm E để thỉnh chuông, rồi quay về trò chuyện cùng tiểu tăng nhé.',
-        choices: [
-          { id: 'bell_acc_bye', textVi: 'Con xin đi thỉnh chuông.', nextNodeId: null },
-        ],
+        textVi: 'Gác chuông nằm ngay phía phải sân chùa. Thí chủ lại gần bấm E thỉnh chuông, rồi quay về trò chuyện nhé.',
+        choices: [{ id: 'bell_acc_bye', textVi: 'Con xin đi thỉnh chuông.', nextNodeId: null }],
       },
       bell_active: {
         id: 'bell_active',
         speakerNameVi: 'Tiểu Sư Tịnh Tâm',
         speakerTitleVi: 'Chú tiểu giữ chùa',
-        textVi:
-          'Đại Hồng Chung treo ở gác gỗ bên cạnh chính điện. Lắng lòng lại rồi thỉnh một tiếng thật tròn nhé thí chủ.',
-        choices: [
-          { id: 'bell_act_bye', textVi: 'Con cảm ơn Tiểu Sư.', nextNodeId: null },
-        ],
+        textVi: 'Đại Hồng Chung treo ở gác gỗ bên cạnh chính điện. Lắng lòng lại rồi thỉnh một tiếng thật tròn nhé.',
+        choices: [{ id: 'bell_act_bye', textVi: 'Con cảm ơn Tiểu Sư.', nextNodeId: null }],
       },
       bell_ready: {
         id: 'bell_ready',
         speakerNameVi: 'Tiểu Sư Tịnh Tâm',
         speakerTitleVi: 'Chú tiểu giữ chùa',
-        textVi:
-          'A di đà Phật... tiếng chuông lúc nãy trầm ấm và ngân xa quá, gió đưa khắp cả Làng An Yên dưới chân núi. Cảm ơn thí chủ đã gửi một lời chúc bình an tới Cố Hương.',
+        textVi: 'A di đà Phật... tiếng chuông lúc nãy trầm ấm và ngân xa quá. Cảm ơn thí chủ đã gửi lời chúc bình an tới non sông.',
         choices: [
-          {
-            id: 'complete_bell',
-            textVi: 'Lắng nghe dư âm tiếng chuông cùng Tiểu Sư.',
-            nextNodeId: 'bell_done',
-            onSelectAction: { type: 'complete_quest', questId: 'q_bell' },
-          },
+          { id: 'complete_bell', textVi: 'Lắng nghe dư âm tiếng chuông cùng Tiểu Sư (+45 xu).', nextNodeId: 'bell_done', onSelectAction: { type: 'complete_quest', questId: 'q_bell' } },
         ],
       },
       bell_done: {
         id: 'bell_done',
         speakerNameVi: 'Tiểu Sư Tịnh Tâm',
         speakerTitleVi: 'Chú tiểu giữ chùa',
-        textVi:
-          'Khi nào thí chủ muốn buông bớt muộn phiền, cứ trở lại sân chùa này thỉnh thêm một tiếng chuông nhé.',
-        choices: [
-          { id: 'bell_done_back', textVi: 'Con sẽ nhớ mãi buổi chiều này.', nextNodeId: 'root' },
-          { id: 'bell_done_bye', textVi: 'Con chào Tiểu Sư.', nextNodeId: null },
-        ],
+        textVi: 'Khi nào muốn buông bớt muộn phiền, cứ trở lại sân chùa này nhé.',
+        choices: [{ id: 'bell_done_bye', textVi: 'Con chào Tiểu Sư.', nextNodeId: null }],
       },
-      peace_lore: {
-        id: 'peace_lore',
+      dish_thanks: {
+        id: 'dish_thanks',
         speakerNameVi: 'Tiểu Sư Tịnh Tâm',
         speakerTitleVi: 'Chú tiểu giữ chùa',
-        textVi:
-          'Như đứng trên đỉnh núi ngắm mây vậy thí chủ ạ: mây trôi qua thì cứ để mây trôi, núi vẫn đứng yên. Không vội giữ, không vội xua, lòng tự khắc an.',
-        choices: [
-          { id: 'peace_back', textVi: 'Nghe thật nhẹ nhõm.', nextNodeId: 'root' },
-          { id: 'peace_bye', textVi: 'Con cảm ơn lời khuyên của Tiểu Sư.', nextNodeId: null },
-        ],
+        textVi: 'A di đà Phật, công đức thí chủ thật đáng quý!',
+        choices: [{ id: 'dish_back', textVi: 'Con cảm ơn Tiểu Sư.', nextNodeId: 'root' }],
       },
     },
   },
 
-  // =========================================================================
-  // 8. MINH KHÔI — Họa sĩ lữ hành (roams scenic trails)
-  // Quest giver for `q_painter` (Bức Họa Thiên Lý)
-  // =========================================================================
+  // 8. MINH KHÔI — Họa sĩ lữ hành (Cầu Đá Rêu)
   minh_khoi: {
     npcId: 'minh_khoi',
-    entryNodeId: (_vars, snap) => {
-      if (questStatus(snap, 'q_painter') === 'ready') return 'painter_ready';
-      return 'root';
-    },
+    entryNodeId: (_vars, snap) => (questStatus(snap, 'q_painter') === 'ready' ? 'painter_ready' : 'root'),
     nodes: {
       root: {
         id: 'root',
         speakerNameVi: 'Minh Khôi',
         speakerTitleVi: 'Họa sĩ lữ hành',
-        textVi:
-          'Chào người đồng hành! Trùng hợp quá, chúng ta lại gặp nhau giữa đường gió mát. Tôi đang gom cảnh sắc thung lũng vào cuộn giấy dó này.',
+        textVi: 'Chào người đồng hành! Tôi đang gom cảnh sắc Thiên Lý vào cuộn giấy dó. Trên mỗi danh thắng đều có góc ký họa đẹp lắm đấy!',
         choices: [
-          {
-            id: 'offer_painter',
-            textVi: 'Bức họa của anh còn thiếu những góc nào ạ?',
-            nextNodeId: 'painter_offer',
-            condition: (_v, s) => questStatus(s, 'q_painter') === 'available',
-          },
-          {
-            id: 'check_painter',
-            textVi: 'Tôi đang khám phá thêm các danh thắng đây.',
-            nextNodeId: 'painter_active',
-            condition: (_v, s) => questStatus(s, 'q_painter') === 'active',
-          },
-          {
-            id: 'ask_fav_view',
-            textVi: 'Trong Cố Hương, anh thích vẽ nơi nào nhất?',
-            nextNodeId: 'fav_view',
-          },
-          {
-            id: 'bye',
-            textVi: 'Chúc anh vẽ được bức tranh ưng ý!',
-            nextNodeId: null,
-          },
+          { id: 'offer_painter', textVi: 'Bức họa của anh còn thiếu những góc nào ạ?', nextNodeId: 'painter_offer', condition: (_v, s) => questStatus(s, 'q_painter') === 'available' },
+          { id: 'check_painter', textVi: 'Tôi đang khám phá thêm các danh thắng đây.', nextNodeId: 'painter_active', condition: (_v, s) => questStatus(s, 'q_painter') === 'active' },
+          makeShareDishChoice('Minh Khôi', 'dish_thanks'),
+          { id: 'bye', textVi: 'Chúc anh vẽ được bức tranh ưng ý!', nextNodeId: null },
         ],
       },
       painter_offer: {
         id: 'painter_offer',
         speakerNameVi: 'Minh Khôi',
         speakerTitleVi: 'Họa sĩ lữ hành',
-        textVi:
-          'Tôi đang thực hiện bức họa toàn cảnh Cố Hương. Nếu bạn đi qua và kích hoạt bia đá tại ít nhất 4 danh thắng, hãy kể tôi nghe cảm nhận về ánh sáng và gió nơi ấy nhé?',
+        textVi: 'Nếu bạn đi qua và kích hoạt bia đá tại ít nhất 4 danh thắng, hãy kể tôi nghe cảm nhận về ánh sáng và gió nơi ấy nhé?',
         choices: [
-          {
-            id: 'accept_painter',
-            textVi: 'Nhất trí! Tôi sẽ đi khám phá 4 danh thắng cho anh.',
-            nextNodeId: 'painter_accepted',
-            onSelectAction: { type: 'start_quest', questId: 'q_painter' },
-          },
-          {
-            id: 'decline_painter',
-            textVi: 'Để tôi thong thả dạo bước thêm rồi quay lại nhận lời nhé.',
-            nextNodeId: 'root',
-          },
+          { id: 'accept_painter', textVi: 'Nhất trí! Tôi sẽ đi khám phá 4 danh thắng cho anh.', nextNodeId: 'painter_accepted', onSelectAction: { type: 'start_quest', questId: 'q_painter' } },
+          { id: 'decline_painter', textVi: 'Để tôi thong thả dạo bước thêm rồi quay lại nhé.', nextNodeId: 'root' },
         ],
       },
       painter_accepted: {
         id: 'painter_accepted',
         speakerNameVi: 'Minh Khôi',
         speakerTitleVi: 'Họa sĩ lữ hành',
-        textVi:
-          'Tuyệt vời! Bạn chỉ cần mở bản đồ (phím M) để định hướng tới các danh thắng. Khi tới gần hãy tương tác với bia đá ký ức để đánh dấu hành trình.',
-        choices: [
-          { id: 'paint_acc_bye', textVi: 'Hẹn gặp lại anh trên đường nhé!', nextNodeId: null },
-        ],
+        textVi: 'Mở bản đồ (phím M) để định hướng tới các danh thắng nhé!',
+        choices: [{ id: 'paint_acc_bye', textVi: 'Hẹn gặp lại anh!', nextNodeId: null }],
       },
       painter_active: {
         id: 'painter_active',
         speakerNameVi: 'Minh Khôi',
         speakerTitleVi: 'Họa sĩ lữ hành',
-        textVi:
-          'Hãy đặt chân tới đủ 4 danh thắng của thung lũng (như Làng An Yên, Cầu Đá Rêu, Bến Đò Chiều, Đồi Lúa Vàng, Rừng Trúc Sương...). Khi nào xong cứ gặp lại tôi dọc đường nhé!',
-        choices: [
-          { id: 'paint_act_back', textVi: 'Để tôi hỏi chuyện khác chút.', nextNodeId: 'root' },
-          { id: 'paint_act_bye', textVi: 'Chào họa sĩ!', nextNodeId: null },
-        ],
+        textVi: 'Hãy đặt chân tới đủ 4 danh thắng của Thiên Lý Việt Nam rồi quay lại gặp tôi nhé!',
+        choices: [{ id: 'paint_act_bye', textVi: 'Chào họa sĩ!', nextNodeId: null }],
       },
       painter_ready: {
         id: 'painter_ready',
         speakerNameVi: 'Minh Khôi',
         speakerTitleVi: 'Họa sĩ lữ hành',
-        textVi:
-          'Ánh mắt bạn sáng hẳn lên rồi kìa! Nghe bạn kể lại sắc rêu trên cầu, mùi lúa chín và sương rừng trúc, tôi bỗng thấy bức họa của mình có hồn trọn vẹn. Xin tặng bạn bản phác thảo đầu tiên!',
+        textVi: 'Ánh mắt bạn sáng hẳn lên rồi kìa! Nghe bạn kể lại sắc rêu trên cầu, mùi lúa chín và phố đèn lồng, bức họa của tôi có hồn trọn vẹn.',
         choices: [
-          {
-            id: 'complete_painter',
-            textVi: 'Chia sẻ cảm nhận và chiêm ngưỡng bức họa hoàn thành.',
-            nextNodeId: 'painter_done',
-            onSelectAction: { type: 'complete_quest', questId: 'q_painter' },
-          },
+          { id: 'complete_painter', textVi: 'Chiêm ngưỡng bức họa hoàn thành (+55 xu).', nextNodeId: 'painter_done', onSelectAction: { type: 'complete_quest', questId: 'q_painter' } },
         ],
       },
       painter_done: {
         id: 'painter_done',
         speakerNameVi: 'Minh Khôi',
         speakerTitleVi: 'Họa sĩ lữ hành',
-        textVi:
-          'Thung lũng này càng nhìn kỹ càng thương. Nếu có dịp, bạn hãy nhấn phím P chụp lại vài khoảnh khắc đẹp để giữ làm kỷ niệm nhé!',
-        choices: [
-          { id: 'paint_done_back', textVi: 'Cảm ơn Minh Khôi nhiều lắm!', nextNodeId: 'root' },
-          { id: 'paint_done_bye', textVi: 'Hẹn gặp lại họa sĩ!', nextNodeId: null },
-        ],
+        textVi: 'Nhớ dừng chân ký họa để sưu tầm trọn bộ ca dao ba miền nhé!',
+        choices: [{ id: 'paint_done_bye', textVi: 'Hẹn gặp lại họa sĩ!', nextNodeId: null }],
       },
-      fav_view: {
-        id: 'fav_view',
+      dish_thanks: {
+        id: 'dish_thanks',
         speakerNameVi: 'Minh Khôi',
         speakerTitleVi: 'Họa sĩ lữ hành',
-        textVi:
-          'Khó chọn lắm, nhưng lúc hoàng hôn đứng giữa Cầu Đá Rêu nhìn về Bến Đò Chiều là mê nhất. Mặt sông óng ánh vàng cam, bóng mái chùa ẩn hiện xa xa trên núi.',
-        choices: [
-          { id: 'fav_back', textVi: 'Tôi nhất định sẽ đứng ở đó chụp một tấm.', nextNodeId: 'root' },
-          { id: 'fav_bye', textVi: 'Cảm ơn anh gợi ý!', nextNodeId: null },
-        ],
+        textVi: 'Ôi tuyệt quá, có năng lượng lại thêm cảm hứng vẽ cả ngày!',
+        choices: [{ id: 'dish_back', textVi: 'Chúc anh nhiều tranh đẹp!', nextNodeId: 'root' }],
       },
     },
   },
 
-  // =========================================================================
   // 9. CÔ ĐÀO — Chủ sạp gốm cổ (Chợ Phiên Ven Sông)
-  // Quest giver for `q_market` (Nhịp Trống Chợ Phiên)
-  // =========================================================================
   co_dao: {
     npcId: 'co_dao',
-    entryNodeId: (_vars, snap) => {
-      if (questStatus(snap, 'q_market') === 'ready') return 'market_ready';
-      return 'root';
-    },
+    entryNodeId: (_vars, snap) => (questStatus(snap, 'q_market') === 'ready' ? 'market_ready' : 'root'),
     nodes: {
       root: {
         id: 'root',
         speakerNameVi: 'Cô Đào',
         speakerTitleVi: 'Chủ sạp gốm cổ',
-        textVi:
-          'Chào lữ khách ghé Chợ Phiên Ven Sông! Sạp nhà tôi toàn gốm men ngọc nung củi. Nghe tiếng gió sông thổi qua dãy sạp vui tai lắm phải không?',
+        textVi: 'Chào lữ khách ghé Chợ Phiên Ven Sông! Mua gốm Bát Tràng hay vải lụa ở Bắc mang vô Trung – Nam bán lời lắm đấy!',
         choices: [
-          {
-            id: 'offer_market',
-            textVi: 'Sạp cô có cần chuẩn bị gì cho hội chợ chiều nay không ạ?',
-            nextNodeId: 'market_offer',
-            condition: (_v, s) => questStatus(s, 'q_market') === 'available',
-          },
-          {
-            id: 'check_market',
-            textVi: 'Cháu đang gom gỗ khắc và chuẩn bị đánh trống hội đây ạ.',
-            nextNodeId: 'market_active',
-            condition: (_v, s) => questStatus(s, 'q_market') === 'active',
-          },
-          {
-            id: 'ask_pottery',
-            textVi: 'Gốm men ngọc ở đây làm từ đất nào mà dịu mắt thế ạ?',
-            nextNodeId: 'pottery_lore',
-          },
-          {
-            id: 'bye',
-            textVi: 'Cháu dạo quanh chợ chút nhé cô Đào!',
-            nextNodeId: null,
-          },
+          { id: 'open_trade', textVi: 'Cho cháu xem sạp hàng & trang bị đi đường.', nextNodeId: null, onSelectAction: { type: 'open_activity', activity: 'trade' } },
+          { id: 'offer_market', textVi: 'Sạp cô có cần chuẩn bị gì cho hội chợ chiều nay không ạ?', nextNodeId: 'market_offer', condition: (_v, s) => questStatus(s, 'q_market') === 'available' },
+          { id: 'check_market', textVi: 'Cháu đang gom gỗ khắc và chuẩn bị đánh trống hội đây ạ.', nextNodeId: 'market_active', condition: (_v, s) => questStatus(s, 'q_market') === 'active' },
+          makeShareDishChoice('Cô Đào', 'dish_thanks'),
+          { id: 'bye', textVi: 'Cháu dạo quanh chợ chút nhé cô Đào!', nextNodeId: null },
         ],
       },
       market_offer: {
         id: 'market_offer',
         speakerNameVi: 'Cô Đào',
         speakerTitleVi: 'Chủ sạp gốm cổ',
-        textVi:
-          'May quá gặp đúng bạn hiền! Để mở hội Chợ Phiên thật ấm, tôi cần 3 mảnh gỗ khắc cổ làm thẻ trưng bày và một hồi Trống hội vang ngay giữa sân chợ. Bạn giúp tôi một tay nhé?',
+        textVi: 'Để mở hội Chợ Phiên thật ấm, tôi cần 3 mảnh gỗ khắc cổ làm thẻ trưng bày và một hồi Trống hội vang giữa sân chợ. Bạn giúp tôi một tay nhé?',
         choices: [
-          {
-            id: 'accept_market',
-            textVi: 'Dạ được ạ! Cháu sẽ gom 3 mảnh gỗ khắc và đánh trống hội.',
-            nextNodeId: 'market_accepted',
-            onSelectAction: { type: 'start_quest', questId: 'q_market' },
-          },
-          {
-            id: 'decline_market',
-            textVi: 'Để cháu ngắm chợ thêm chút rồi quay lại giúp cô nhé.',
-            nextNodeId: 'root',
-          },
+          { id: 'accept_market', textVi: 'Dạ được ạ! Cháu sẽ gom 3 mảnh gỗ khắc và đánh trống hội.', nextNodeId: 'market_accepted', onSelectAction: { type: 'start_quest', questId: 'q_market' } },
+          { id: 'decline_market', textVi: 'Để cháu ngắm chợ thêm chút rồi quay lại nhé.', nextNodeId: 'root' },
         ],
       },
       market_accepted: {
         id: 'market_accepted',
         speakerNameVi: 'Cô Đào',
         speakerTitleVi: 'Chủ sạp gốm cổ',
-        textVi:
-          'Cảm ơn bạn nhiều lắm! Gỗ khắc nằm rải rác ở Cầu Đá Rêu, Chợ Phiên, Đồi Lúa, Chùa Cổ, Thác Bạc và Đài Vọng Cổ. Còn chiếc Trống hội nằm ngay giữa sân chợ, lại gần bấm E đánh vang một tiếng nhé!',
-        choices: [
-          { id: 'market_acc_bye', textVi: 'Cháu đi ngay đây cô Đào!', nextNodeId: null },
-        ],
+        textVi: 'Chiếc Trống hội nằm ngay giữa sân chợ, lại gần bấm E đánh vang một tiếng nhé!',
+        choices: [{ id: 'market_acc_bye', textVi: 'Cháu đi ngay đây cô Đào!', nextNodeId: null }],
       },
       market_active: {
         id: 'market_active',
         speakerNameVi: 'Cô Đào',
         speakerTitleVi: 'Chủ sạp gốm cổ',
-        textVi:
-          'Cứ thong thả gom đủ 3 mảnh gỗ khắc cổ quanh thung lũng rồi đánh Trống hội giữa sân Chợ Phiên nhé. Có tiếng trống là cả khúc sông rộn ràng ngay!',
-        choices: [
-          { id: 'market_act_back', textVi: 'Để cháu hỏi cô chuyện khác chút.', nextNodeId: 'root' },
-          { id: 'market_act_bye', textVi: 'Cháu đi tìm tiếp đây ạ.', nextNodeId: null },
-        ],
+        textVi: 'Cứ thong thả gom đủ 3 mảnh gỗ khắc cổ rồi đánh Trống hội giữa sân Chợ Phiên nhé.',
+        choices: [{ id: 'market_act_bye', textVi: 'Cháu đi tìm tiếp đây ạ.', nextNodeId: null }],
       },
       market_ready: {
         id: 'market_ready',
         speakerNameVi: 'Cô Đào',
         speakerTitleVi: 'Chủ sạp gốm cổ',
-        textVi:
-          'Ôi! Hồi trống vừa rồi vang vọng khắp khúc sông, bà con ai cũng mỉm cười vỗ tay! Ba mảnh gỗ khắc cổ lại tinh xảo quá. Tôi tặng bạn một lời chúc may mắn và bình gốm nhỏ giữ duyên Chợ Phiên!',
+        textVi: 'Ôi! Hồi trống vừa rồi vang vọng khắp khúc sông! Ba mảnh gỗ khắc cổ lại tinh xảo quá. Tôi gửi bạn phần thưởng giữ duyên Chợ Phiên!',
         choices: [
-          {
-            id: 'complete_market',
-            textVi: 'Gửi cô Đào 3 mảnh gỗ khắc và mừng hội chợ rộn ràng.',
-            nextNodeId: 'market_done',
-            onSelectAction: { type: 'complete_quest', questId: 'q_market' },
-          },
+          { id: 'complete_market', textVi: 'Gửi cô Đào 3 mảnh gỗ khắc (+60 xu).', nextNodeId: 'market_done', onSelectAction: { type: 'complete_quest', questId: 'q_market' } },
         ],
       },
       market_done: {
         id: 'market_done',
         speakerNameVi: 'Cô Đào',
         speakerTitleVi: 'Chủ sạp gốm cổ',
-        textVi:
-          'Lúc nào muốn nghe tiếng trống giòn giã vui tai, bạn cứ ghé lại sân Chợ Phiên đánh thêm vài nhịp nhé!',
-        choices: [
-          { id: 'market_done_back', textVi: 'Chợ mình vui và ấm áp quá!', nextNodeId: 'root' },
-          { id: 'market_done_bye', textVi: 'Cháu chào cô Đào nhé.', nextNodeId: null },
-        ],
+        textVi: 'Lúc nào muốn buôn đặc sản hay đánh trống hội, bạn cứ ghé lại sân Chợ Phiên nhé!',
+        choices: [{ id: 'market_done_bye', textVi: 'Cháu chào cô Đào nhé.', nextNodeId: null }],
       },
-      pottery_lore: {
-        id: 'pottery_lore',
+      dish_thanks: {
+        id: 'dish_thanks',
         speakerNameVi: 'Cô Đào',
         speakerTitleVi: 'Chủ sạp gốm cổ',
-        textVi:
-          'Đất sét lọc mịn lấy ở bãi bồi hạ nguồn sông, tráng men tro rơm Đồi Lúa Vàng rồi nung chậm ba đêm liền. Ra lò men có màu xanh ngọc dịu hệt như nước hồ Thác Bạc vậy.',
-        choices: [
-          { id: 'pottery_back', textVi: 'Nghe thật công phu và tinh tế.', nextNodeId: 'root' },
-          { id: 'pottery_bye', textVi: 'Cảm ơn cô chia sẻ.', nextNodeId: null },
-        ],
+        textVi: 'Ôi thơm ngon quá! Chúc bạn buôn may bán đắt khắp ba miền!',
+        choices: [{ id: 'dish_back', textVi: 'Cảm ơn cô Đào!', nextNodeId: 'root' }],
       },
     },
   },
 
-  // =========================================================================
   // 10. CỤ ĐỒ THANH — Học giả vườn đào (Vườn Đào Thư Các)
-  // Quest giver for `q_blossom` (Thơ Cổ Vườn Đào)
-  // =========================================================================
   cu_do: {
     npcId: 'cu_do',
-    entryNodeId: (_vars, snap) => {
-      if (questStatus(snap, 'q_blossom') === 'ready') return 'blossom_ready';
-      return 'root';
-    },
+    entryNodeId: (_vars, snap) => (questStatus(snap, 'q_blossom') === 'ready' ? 'blossom_ready' : 'root'),
     nodes: {
       root: {
         id: 'root',
         speakerNameVi: 'Cụ Đồ Thanh',
         speakerTitleVi: 'Học giả vườn đào',
-        textVi:
-          'A, có khách quý ghé Thư Các giữa mùa đào nở! Mời bước nhẹ chân kẻo làm giật mình mấy cánh hoa hồng vừa đậu trên thềm đá.',
+        textVi: 'A, có khách quý ghé Thư Các giữa mùa đào nở! Mời bước nhẹ chân kẻo làm giật mình mấy cánh hoa hồng vừa đậu trên thềm đá.',
         choices: [
-          {
-            id: 'offer_blossom',
-            textVi: 'Thưa cụ, ở Vườn Đào có điều gì thú vị nhất ạ?',
-            nextNodeId: 'blossom_offer',
-            condition: (_v, s) => questStatus(s, 'q_blossom') === 'available',
-          },
-          {
-            id: 'check_blossom',
-            textVi: 'Cháu đang đọc Bia Thơ Cổ và tìm chuông gió cho cụ ạ.',
-            nextNodeId: 'blossom_active',
-            condition: (_v, s) => questStatus(s, 'q_blossom') === 'active',
-          },
-          {
-            id: 'ask_pavilion',
-            textVi: 'Cháu có thể bước vào trong Thư Các ngắm sách không ạ?',
-            nextNodeId: 'pavilion_lore',
-          },
-          {
-            id: 'bye',
-            textVi: 'Cháu chào cụ Đồ Thanh ạ.',
-            nextNodeId: null,
-          },
+          { id: 'offer_blossom', textVi: 'Thưa cụ, ở Vườn Đào có điều gì thú vị nhất ạ?', nextNodeId: 'blossom_offer', condition: (_v, s) => questStatus(s, 'q_blossom') === 'available' },
+          { id: 'check_blossom', textVi: 'Cháu đang đọc Bia Thơ Cổ và tìm chuông gió cho cụ ạ.', nextNodeId: 'blossom_active', condition: (_v, s) => questStatus(s, 'q_blossom') === 'active' },
+          makeShareDishChoice('Cụ Đồ', 'dish_thanks'),
+          { id: 'bye', textVi: 'Cháu chào cụ Đồ Thanh ạ.', nextNodeId: null },
         ],
       },
       blossom_offer: {
         id: 'blossom_offer',
         speakerNameVi: 'Cụ Đồ Thanh',
         speakerTitleVi: 'Học giả vườn đào',
-        textVi:
-          'Cổ nhân có dựng tấm Bia Thơ Cổ ngoài sân đào. Nếu cháu đọc bài thơ ấy cho lắng lòng, rồi nhặt giúp lão 2 chiếc chuông gió treo thêm lên hiên Thư Các, lão xin tặng cháu một lời chúc xuân ngàn năm!',
+        textVi: 'Cổ nhân có dựng tấm Bia Thơ Cổ ngoài sân đào. Nếu cháu đọc bài thơ ấy rồi nhặt giúp lão 2 chiếc chuông gió, lão xin tặng cháu lời chúc xuân ngàn năm!',
         choices: [
-          {
-            id: 'accept_blossom',
-            textVi: 'Dạ cháu rất sẵn lòng ạ! Để cháu ra đọc Bia Thơ Cổ ngay.',
-            nextNodeId: 'blossom_accepted',
-            onSelectAction: { type: 'start_quest', questId: 'q_blossom' },
-          },
-          {
-            id: 'decline_blossom',
-            textVi: 'Cháu xin phép dạo ngắm hoa đào thêm chút rồi quay lại nhé.',
-            nextNodeId: 'root',
-          },
+          { id: 'accept_blossom', textVi: 'Dạ cháu rất sẵn lòng ạ!', nextNodeId: 'blossom_accepted', onSelectAction: { type: 'start_quest', questId: 'q_blossom' } },
+          { id: 'decline_blossom', textVi: 'Cháu xin phép dạo ngắm hoa đào thêm chút nhé.', nextNodeId: 'root' },
         ],
       },
       blossom_accepted: {
         id: 'blossom_accepted',
         speakerNameVi: 'Cụ Đồ Thanh',
         speakerTitleVi: 'Học giả vườn đào',
-        textVi:
-          'Tấm Bia Thơ Cổ đứng ngay phía Nam sân Thư Các dưới tán đào. Chuông gió thì hay treo quanh Gác Đào, Rừng Trúc, mái hiên làng hay Chùa Cổ.',
-        choices: [
-          { id: 'blossom_acc_bye', textVi: 'Cháu nhớ rồi, cảm ơn cụ!', nextNodeId: null },
-        ],
+        textVi: 'Tấm Bia Thơ Cổ đứng ngay phía Nam sân Thư Các dưới tán đào. Chuông gió hay treo quanh Gác Đào, Rừng Trúc và Chùa Cổ.',
+        choices: [{ id: 'blossom_acc_bye', textVi: 'Cháu nhớ rồi, cảm ơn cụ!', nextNodeId: null }],
       },
       blossom_active: {
         id: 'blossom_active',
         speakerNameVi: 'Cụ Đồ Thanh',
         speakerTitleVi: 'Học giả vườn đào',
-        textVi:
-          'Hãy lại gần Bia Thơ Cổ bấm E để đọc, và gom đủ 2 chiếc chuông gió nhé. Gió thổi nghe tiếng chuông lẫn hương đào thì tuyệt diệu lắm.',
-        choices: [
-          { id: 'blossom_act_back', textVi: 'Cháu hỏi cụ thêm chút chuyện nhé.', nextNodeId: 'root' },
-          { id: 'blossom_act_bye', textVi: 'Dạ cháu đi ngay đây ạ.', nextNodeId: null },
-        ],
+        textVi: 'Lại gần Bia Thơ Cổ bấm E để đọc và gom đủ 2 chiếc chuông gió nhé.',
+        choices: [{ id: 'blossom_act_bye', textVi: 'Dạ cháu đi ngay đây ạ.', nextNodeId: null }],
       },
       blossom_ready: {
         id: 'blossom_ready',
         speakerNameVi: 'Cụ Đồ Thanh',
         speakerTitleVi: 'Học giả vườn đào',
-        textVi:
-          'Tâm ý cháu thật thanh tao! Hai chiếc chuông gió ngân lên giữa mưa hoa đào thế này, lão nghe mà nhớ lại thuở thiếu thời đọc sách. Xin chúc cháu bốn mùa an yên, bước chân đi đâu cũng gặp duyên lành.',
+        textVi: 'Tâm ý cháu thật thanh tao! Xin chúc cháu bốn mùa an yên, bước chân đi đâu cũng gặp duyên lành.',
         choices: [
-          {
-            id: 'complete_blossom',
-            textVi: 'Gửi cụ 2 chiếc chuông gió và đón nhận lời chúc xuân.',
-            nextNodeId: 'blossom_done',
-            onSelectAction: { type: 'complete_quest', questId: 'q_blossom' },
-          },
+          { id: 'complete_blossom', textVi: 'Gửi cụ 2 chiếc chuông gió (+50 xu).', nextNodeId: 'blossom_done', onSelectAction: { type: 'complete_quest', questId: 'q_blossom' } },
         ],
       },
       blossom_done: {
         id: 'blossom_done',
         speakerNameVi: 'Cụ Đồ Thanh',
         speakerTitleVi: 'Học giả vườn đào',
-        textVi:
-          'Chiếu thư pháp trong Thư Các luôn trải sẵn cho cháu. Khi nào mỏi chân hãy vào ngồi nghe gió xuân thổi qua hiên nhé.',
-        choices: [
-          { id: 'blossom_done_back', textVi: 'Cảm ơn cụ Đồ rất nhiều ạ.', nextNodeId: 'root' },
-          { id: 'blossom_done_bye', textVi: 'Cháu chào cụ đi thưởng ngoạn tiếp.', nextNodeId: null },
-        ],
+        textVi: 'Chiếu thư pháp trong Thư Các luôn trải sẵn cho cháu nghỉ chân.',
+        choices: [{ id: 'blossom_done_bye', textVi: 'Cháu chào cụ đi thưởng ngoạn tiếp.', nextNodeId: null }],
       },
-      pavilion_lore: {
-        id: 'pavilion_lore',
+      dish_thanks: {
+        id: 'dish_thanks',
         speakerNameVi: 'Cụ Đồ Thanh',
         speakerTitleVi: 'Học giả vườn đào',
-        textVi:
-          'Cửa Thư Các luôn mở rộng đón người yêu tĩnh lặng. Bên trong có bàn thư pháp gỗ trầm và tấm chiếu cói hướng ra biển hoa đào. Cứ tự nhiên bước vào nghỉ chân nhé cháu.',
+        textVi: 'Món ngon giữa vườn hoa đào rơi, thật đúng phong vị thanh tao!',
+        choices: [{ id: 'dish_back', textVi: 'Cháu cảm ơn cụ Đồ!', nextNodeId: 'root' }],
+      },
+    },
+  },
+
+  // 11. ÔNG ĐỊA — Thần giữ miếu cổ (Miếu Cổ Sương Mù) — q_mieu_co
+  ong_dia: {
+    npcId: 'ong_dia',
+    entryNodeId: (_vars, snap) => (questStatus(snap, 'q_mieu_co') === 'ready' ? 'mieu_ready' : 'root'),
+    nodes: {
+      root: {
+        id: 'root',
+        speakerNameVi: 'Ông Địa',
+        speakerTitleVi: 'Thần giữ miếu cổ',
+        textVi: 'Khà khà! Chào cháu hiền ghé Miếu Cổ Sương Mù. Giữa màn sương rừng trúc này có chiếc ống xăm linh thiêng lắm đấy!',
         choices: [
-          { id: 'pav_back', textVi: 'Dạ cháu sẽ ghé vào ngồi thư giãn.', nextNodeId: 'root' },
-          { id: 'pav_bye', textVi: 'Cháu cảm ơn cụ.', nextNodeId: null },
+          { id: 'offer_mieu', textVi: 'Ông Địa có chuyện gì muốn nhờ cháu không ạ?', nextNodeId: 'mieu_offer', condition: (_v, s) => questStatus(s, 'q_mieu_co') === 'available' },
+          { id: 'check_mieu', textVi: 'Cháu đang chuẩn bị thảo dược và thắp hương cầu phúc đây ạ.', nextNodeId: 'mieu_active', condition: (_v, s) => questStatus(s, 'q_mieu_co') === 'active' },
+          { id: 'open_fortune', textVi: 'Cho cháu xin một quẻ xăm lấy may đầu đường.', nextNodeId: null, onSelectAction: { type: 'open_activity', activity: 'fortune' } },
+          makeShareDishChoice('Ông Địa', 'dish_thanks'),
+          { id: 'bye', textVi: 'Cháu chào Ông Địa ạ!', nextNodeId: null },
         ],
+      },
+      mieu_offer: {
+        id: 'mieu_offer',
+        speakerNameVi: 'Ông Địa',
+        speakerTitleVi: 'Thần giữ miếu cổ',
+        textVi: 'Đêm nay sương dày quá, cháu gom giúp ta 3 nhánh thảo dược quý và thắp một nén hương hoặc thả chiếc đèn hoa đăng chúc phúc nhé. Ta sẽ ban lộc 70 xu!',
+        choices: [
+          { id: 'accept_mieu', textVi: 'Dạ cháu nhận lời ngay ạ!', nextNodeId: 'mieu_accepted', onSelectAction: { type: 'start_quest', questId: 'q_mieu_co' } },
+          { id: 'later_mieu', textVi: 'Để cháu dạo ngắm miếu cổ chút rồi quay lại nhé.', nextNodeId: 'root' },
+        ],
+      },
+      mieu_accepted: {
+        id: 'mieu_accepted',
+        speakerNameVi: 'Ông Địa',
+        speakerTitleVi: 'Thần giữ miếu cổ',
+        textVi: 'Vào trong miếu thắp hương hoặc ra bến sông thả một chiếc đèn trời cũng được cả. Khà khà, đi chậm thôi cháu!',
+        choices: [{ id: 'mieu_acc_bye', textVi: 'Dạ cháu đi ngay ạ!', nextNodeId: null }],
+      },
+      mieu_active: {
+        id: 'mieu_active',
+        speakerNameVi: 'Ông Địa',
+        speakerTitleVi: 'Thần giữ miếu cổ',
+        textVi: 'Cần đủ 3 nhánh thảo dược và một nén hương hoặc hoa đăng chúc phúc nhé cháu.',
+        choices: [{ id: 'mieu_act_bye', textVi: 'Cháu nhớ rồi ạ.', nextNodeId: null }],
+      },
+      mieu_ready: {
+        id: 'mieu_ready',
+        speakerNameVi: 'Ông Địa',
+        speakerTitleVi: 'Thần giữ miếu cổ',
+        textVi: 'Khà khà! Đom đóm quanh miếu sáng bừng lên đón phúc lành rồi kìa! Ta ban cho cháu lộc đường xa bình an vạn dặm!',
+        choices: [
+          { id: 'complete_mieu', textVi: 'Đón nhận lộc bình an của Ông Địa (+70 xu)!', nextNodeId: 'mieu_done', onSelectAction: { type: 'complete_quest', questId: 'q_mieu_co' } },
+        ],
+      },
+      mieu_done: {
+        id: 'mieu_done',
+        speakerNameVi: 'Ông Địa',
+        speakerTitleVi: 'Thần giữ miếu cổ',
+        textVi: 'Đi đường gặp mưa gặp gió cứ nhớ ghé vào miếu trú chân nhé cháu!',
+        choices: [{ id: 'mieu_done_bye', textVi: 'Cháu cảm ơn Ông Địa nhiều lắm!', nextNodeId: null }],
+      },
+      dish_thanks: {
+        id: 'dish_thanks',
+        speakerNameVi: 'Ông Địa',
+        speakerTitleVi: 'Thần giữ miếu cổ',
+        textVi: 'Khà khà, thơm lừng! Ta thích nhất là món nóng của người có lòng thành.',
+        choices: [{ id: 'dish_back', textVi: 'Cháu vui lắm ạ!', nextNodeId: 'root' }],
+      },
+    },
+  },
+
+  // 12. BÀ CHỦ TRỌ — Chủ Quán Trọ Đêm Mưa — q_courier_letter relay + q_tho_co_cham
+  ba_chu_tro: {
+    npcId: 'ba_chu_tro',
+    entryNodeId: (_vars, snap) => {
+      if (questStatus(snap, 'q_tho_co_cham') === 'ready') return 'cham_ready';
+      if (questStatus(snap, 'q_courier_letter') === 'active' && !boolVar(snap.dialogueVars, 'courier_inn_stamped')) {
+        return 'stamp_letter';
+      }
+      return 'root';
+    },
+    nodes: {
+      root: {
+        id: 'root',
+        speakerNameVi: 'Bà Chủ Trọ',
+        speakerTitleVi: 'Chủ Quán Trọ Đêm Mưa',
+        textVi: 'Mời lữ khách bước vào trong bếp lửa! Quán Trọ Đêm Mưa luôn có cơm lam nóng, bàn bầu cua vui vẻ và mái ngói ấm áp che mưa gió.',
+        choices: [
+          { id: 'offer_cham', textVi: 'Quanh đây có truyền thuyết gì về Tháp Cổ Chăm Pa không cô?', nextNodeId: 'cham_offer', condition: (_v, s) => questStatus(s, 'q_tho_co_cham') === 'available' },
+          { id: 'check_cham', textVi: 'Cháu đang tới Tháp Cổ Chăm Pa tìm cổ vật đây ạ.', nextNodeId: 'cham_active', condition: (_v, s) => questStatus(s, 'q_tho_co_cham') === 'active' },
+          { id: 'open_cook', textVi: 'Cho cháu nấu vài món ăn nóng bên bếp lửa.', nextNodeId: null, onSelectAction: { type: 'open_activity', activity: 'cook' } },
+          { id: 'open_dice', textVi: 'Cháu muốn chơi vài ván Bầu Cua giải trí!', nextNodeId: null, onSelectAction: { type: 'open_activity', activity: 'dice' } },
+          makeShareDishChoice('Bà Chủ Trọ', 'dish_thanks'),
+          { id: 'rest_morning', textVi: 'Cho cháu nghỉ qua đêm tới bình minh nhé.', nextNodeId: 'rest_done', onSelectAction: { type: 'rest_time', targetHour: 6.5 } },
+          { id: 'bye', textVi: 'Cháu cảm ơn Bà Chủ Trọ!', nextNodeId: null },
+        ],
+      },
+      stamp_letter: {
+        id: 'stamp_letter',
+        speakerNameVi: 'Bà Chủ Trọ',
+        speakerTitleVi: 'Chủ Quán Trọ Đêm Mưa',
+        textVi: 'À, cháu cầm Bức Thư Thiên Lý của Bác Năm từ tận Làng An Yên đúng không? Để cô đóng dấu trạm trung chuyển nhé! Giờ cháu mang thẳng vào Trạm Dịch Nam Bộ trao cho Trạm Trưởng Minh.',
+        choices: [
+          {
+            id: 'do_stamp_letter',
+            textVi: 'Dạ cháu cảm ơn cô, cháu đi giao ngay cho Trạm Trưởng!',
+            nextNodeId: 'stamped_ok',
+            onSelectAction: { type: 'set_var', key: 'courier_inn_stamped', value: true },
+          },
+        ],
+      },
+      stamped_ok: {
+        id: 'stamped_ok',
+        speakerNameVi: 'Bà Chủ Trọ',
+        speakerTitleVi: 'Chủ Quán Trọ Đêm Mưa',
+        textVi: 'Dấu son đỏ chót rồi nhé! Đi về hướng Tây Nam qua Làng Nhà Lá là tới Trạm Dịch Nam Bộ.',
+        choices: [
+          { id: 'stamp_root', textVi: 'Cháu hỏi cô thêm chuyện khác chút nhé.', nextNodeId: 'root' },
+          { id: 'stamp_bye', textVi: 'Cháu lên đường ngay đây!', nextNodeId: null },
+        ],
+      },
+      cham_offer: {
+        id: 'cham_offer',
+        speakerNameVi: 'Bà Chủ Trọ',
+        speakerTitleVi: 'Chủ Quán Trọ Đêm Mưa',
+        textVi: 'Bên kia sông phía Đông Nam có Tháp Cổ Chăm Pa gạch đỏ ngàn năm. Nghe nói trong lòng tháp có cổ vật linh thiêng đang chờ người hữu duyên. Cháu đi xem giúp cô rồi kể lại nhé (thưởng 95 xu)!',
+        choices: [
+          { id: 'accept_cham', textVi: 'Dạ cháu sẽ vào bên trong Tháp Cổ Chăm Pa tìm hiểu!', nextNodeId: 'cham_accepted', onSelectAction: { type: 'start_quest', questId: 'q_tho_co_cham' } },
+          { id: 'later_cham', textVi: 'Để cháu nghỉ bên bếp lửa chút đã nhé.', nextNodeId: 'root' },
+        ],
+      },
+      cham_accepted: {
+        id: 'cham_accepted',
+        speakerNameVi: 'Bà Chủ Trọ',
+        speakerTitleVi: 'Chủ Quán Trọ Đêm Mưa',
+        textVi: 'Bạn có thể lội qua bãi đá bước Trung – Nam hoặc đi vòng qua Chùa Cầu Hội An xuống Tháp Cổ. Cửa tháp mở rộng đấy!',
+        choices: [{ id: 'cham_acc_bye', textVi: 'Cháu đi ngay đây cô!', nextNodeId: null }],
+      },
+      cham_active: {
+        id: 'cham_active',
+        speakerNameVi: 'Bà Chủ Trọ',
+        speakerTitleVi: 'Chủ Quán Trọ Đêm Mưa',
+        textVi: 'Bước thẳng vào giữa gian chính Tháp Cổ Chăm Pa, cổ vật nằm ngay trên bệ đá thờ phía Bắc.',
+        choices: [{ id: 'cham_act_bye', textVi: 'Cháu nhớ rồi ạ!', nextNodeId: null }],
+      },
+      cham_ready: {
+        id: 'cham_ready',
+        speakerNameVi: 'Bà Chủ Trọ',
+        speakerTitleVi: 'Chủ Quán Trọ Đêm Mưa',
+        textVi: 'Ôi kỳ diệu quá! Cháu đã tận mắt thấy cổ vật ngàn năm trong lòng Tháp Cổ Chăm Pa rồi ư? Cô gửi cháu 95 xu thưởng chuyến phiêu lưu nhớ đời!',
+        choices: [
+          { id: 'complete_cham', textVi: 'Kể lại câu chuyện Tháp Cổ và nhận thưởng (+95 xu).', nextNodeId: 'cham_done', onSelectAction: { type: 'complete_quest', questId: 'q_tho_co_cham' } },
+        ],
+      },
+      cham_done: {
+        id: 'cham_done',
+        speakerNameVi: 'Bà Chủ Trọ',
+        speakerTitleVi: 'Chủ Quán Trọ Đêm Mưa',
+        textVi: 'Mỗi khi trời đổ mưa, nhớ quay về Quán Trọ Đêm Mưa sưởi ấm nhé cháu!',
+        choices: [{ id: 'cham_done_bye', textVi: 'Cháu cảm ơn cô nhiều lắm!', nextNodeId: null }],
+      },
+      dish_thanks: {
+        id: 'dish_thanks',
+        speakerNameVi: 'Bà Chủ Trọ',
+        speakerTitleVi: 'Chủ Quán Trọ Đêm Mưa',
+        textVi: 'Chà, tay nghề nấu nướng của cháu khéo chẳng kém đầu bếp quán cô đâu nhé!',
+        choices: [{ id: 'dish_back', textVi: 'Cô khen làm cháu ngại quá!', nextNodeId: 'root' }],
+      },
+      rest_done: {
+        id: 'rest_done',
+        speakerNameVi: 'Bà Chủ Trọ',
+        speakerTitleVi: 'Chủ Quán Trọ Đêm Mưa',
+        textVi: 'Bình minh lên rồi, thể lực đã hồi đầy đủ. Chúc cháu thượng lộ bình an!',
+        choices: [{ id: 'rest_bye', textVi: 'Cháu chào cô lên đường tiếp!', nextNodeId: null }],
+      },
+    },
+  },
+
+  // 13. THƯƠNG NHÂN HẠ — Thương Cảng Hội An — q_cho_noi
+  thuong_nhan_ha: {
+    npcId: 'thuong_nhan_ha',
+    entryNodeId: (_vars, snap) => (questStatus(snap, 'q_cho_noi') === 'ready' ? 'cho_noi_ready' : 'root'),
+    nodes: {
+      root: {
+        id: 'root',
+        speakerNameVi: 'Thương Nhân Hạ',
+        speakerTitleVi: 'Chủ thương quán phố Hội',
+        textVi: 'Đèn lồng Hội An soi sáng bến thương cảng! Bạn muốn mua trầm hương, đường phèn hay sắm thêm trang bị, phương tiện đường dài?',
+        choices: [
+          { id: 'open_trade', textVi: 'Mở sạp giao thương & trang bị Thiên Lý.', nextNodeId: null, onSelectAction: { type: 'open_activity', activity: 'trade' } },
+          { id: 'offer_cho_noi', textVi: 'Bác có chuyến hàng nào đi phương Nam không ạ?', nextNodeId: 'cho_noi_offer', condition: (_v, s) => questStatus(s, 'q_cho_noi') === 'available' },
+          { id: 'check_cho_noi', textVi: 'Cháu đang xuôi Chợ Nổi Miền Tây làm chuyến giao thương đây ạ.', nextNodeId: 'cho_noi_active', condition: (_v, s) => questStatus(s, 'q_cho_noi') === 'active' },
+          { id: 'open_wish', textVi: 'Cháu muốn thả hoa đăng phố cổ Hội An.', nextNodeId: null, onSelectAction: { type: 'open_activity', activity: 'lantern_wish' } },
+          makeShareDishChoice('Thương Nhân Hạ', 'dish_thanks'),
+          { id: 'bye', textVi: 'Cháu chào bác Hạ nhé!', nextNodeId: null },
+        ],
+      },
+      cho_noi_offer: {
+        id: 'cho_noi_offer',
+        speakerNameVi: 'Thương Nhân Hạ',
+        speakerTitleVi: 'Chủ thương quán phố Hội',
+        textVi: 'Đúng lúc lắm! Nếu bạn xuôi Nam ghé Chợ Nổi Miền Tây và hoàn tất 1 giao dịch mua hoặc bán đặc sản, quay về tôi tặng ngay 85 xu vốn buôn đường dài!',
+        choices: [
+          { id: 'accept_cho_noi', textVi: 'Tuyệt quá! Cháu nhận chuyến hàng sông nước này.', nextNodeId: 'cho_noi_accepted', onSelectAction: { type: 'start_quest', questId: 'q_cho_noi' } },
+          { id: 'later_cho_noi', textVi: 'Để cháu dạo phố Hội thêm chút rồi quay lại nhé.', nextNodeId: 'root' },
+        ],
+      },
+      cho_noi_accepted: {
+        id: 'cho_noi_accepted',
+        speakerNameVi: 'Thương Nhân Hạ',
+        speakerTitleVi: 'Chủ thương quán phố Hội',
+        textVi: 'Mẹo nhỏ: mua trầm hương hoặc đường phèn ở Hội An mang vô Chợ Nổi bán luôn có lãi đấy!',
+        choices: [{ id: 'cho_noi_acc_bye', textVi: 'Cháu nhớ rồi, cảm ơn bác!', nextNodeId: null }],
+      },
+      cho_noi_active: {
+        id: 'cho_noi_active',
+        speakerNameVi: 'Thương Nhân Hạ',
+        speakerTitleVi: 'Chủ thương quán phố Hội',
+        textVi: 'Hãy đặt chân tới Chợ Nổi Miền Tây và hoàn tất 1 lượt mua bán đặc sản nhé!',
+        choices: [{ id: 'cho_noi_act_bye', textVi: 'Cháu đi ngay đây ạ.', nextNodeId: null }],
+      },
+      cho_noi_ready: {
+        id: 'cho_noi_ready',
+        speakerNameVi: 'Thương Nhân Hạ',
+        speakerTitleVi: 'Chủ thương quán phố Hội',
+        textVi: 'Chà, đúng là dáng dấp thương nhân Thiên Lý tài ba! Tôi xin gửi bạn 85 xu thưởng chuyến buôn sông nước đầu tiên!',
+        choices: [
+          { id: 'complete_cho_noi', textVi: 'Nhận vốn buôn từ Thương Nhân Hạ (+85 xu).', nextNodeId: 'cho_noi_done', onSelectAction: { type: 'complete_quest', questId: 'q_cho_noi' } },
+        ],
+      },
+      cho_noi_done: {
+        id: 'cho_noi_done',
+        speakerNameVi: 'Thương Nhân Hạ',
+        speakerTitleVi: 'Chủ thương quán phố Hội',
+        textVi: 'Đừng quên sắm chiếc Thẻ bài thương nhân Thiên Lý để được ưu đãi giá tại mọi sạp chợ!',
+        choices: [{ id: 'cho_noi_done_bye', textVi: 'Cháu cảm ơn bác nhiều!', nextNodeId: null }],
+      },
+      dish_thanks: {
+        id: 'dish_thanks',
+        speakerNameVi: 'Thương Nhân Hạ',
+        speakerTitleVi: 'Chủ thương quán phố Hội',
+        textVi: 'Cảm ơn bạn hiền! Phố Hội luôn mở rộng cửa đón những lữ khách chân tình.',
+        choices: [{ id: 'dish_back', textVi: 'Cháu vui lắm ạ!', nextNodeId: 'root' }],
+      },
+    },
+  },
+
+  // 14. TRẠM TRƯỞNG MINH — Trạm Dịch Nam Bộ — q_courier_letter turn-in
+  tram_truong: {
+    npcId: 'tram_truong',
+    entryNodeId: (_vars, snap) => (questStatus(snap, 'q_courier_letter') === 'ready' ? 'courier_ready' : 'root'),
+    nodes: {
+      root: {
+        id: 'root',
+        speakerNameVi: 'Trạm Trưởng Minh',
+        speakerTitleVi: 'Người giữ Trạm Dịch Nam Bộ',
+        textVi: 'Chào người bạn từ đường xa! Trạm Dịch Nam Bộ sẵn sàng tiếp nước, đổi hàng hóa và cung cấp ngựa trạm, xe bò kéo cho chặng đường Thiên Lý.',
+        choices: [
+          { id: 'open_trade', textVi: 'Xem kho thương mại & sắm phương tiện.', nextNodeId: null, onSelectAction: { type: 'open_activity', activity: 'trade' } },
+          makeShareDishChoice('Trạm Trưởng', 'dish_thanks'),
+          { id: 'bye', textVi: 'Cháu chào Trạm Trưởng ạ!', nextNodeId: null },
+        ],
+      },
+      courier_ready: {
+        id: 'courier_ready',
+        speakerNameVi: 'Trạm Trưởng Minh',
+        speakerTitleVi: 'Người giữ Trạm Dịch Nam Bộ',
+        textVi: 'Thật không thể tin nổi! Bức thư có dấu son của Bác Năm ở tận Làng An Yên và dấu Quán Trọ Đêm Mưa đã tới tay tôi nguyên vẹn! Xin gửi bạn 120 xu thù lao xứng đáng!',
+        choices: [
+          { id: 'complete_courier', textVi: 'Trao Bức Thư Thiên Lý và nhận thưởng (+120 xu)!', nextNodeId: 'courier_done', onSelectAction: { type: 'complete_quest', questId: 'q_courier_letter' } },
+        ],
+      },
+      courier_done: {
+        id: 'courier_done',
+        speakerNameVi: 'Trạm Trưởng Minh',
+        speakerTitleVi: 'Người giữ Trạm Dịch Nam Bộ',
+        textVi: 'Đường Thiên Lý từ Bắc chí Nam nhờ có bạn mà gần lại biết bao nhiêu. Có tiền rồi bạn có thể sắm Ngựa trạm, Xe bò hoặc Thuyền buồm gỗ ra khơi Vịnh Biển Ngọc nhé!',
+        choices: [{ id: 'courier_done_bye', textVi: 'Cháu cảm ơn Trạm Trưởng nhiều lắm!', nextNodeId: null }],
+      },
+      dish_thanks: {
+        id: 'dish_thanks',
+        speakerNameVi: 'Trạm Trưởng Minh',
+        speakerTitleVi: 'Người giữ Trạm Dịch Nam Bộ',
+        textVi: 'Ngon quá! Có bạn ghé qua làm Trạm Dịch ấm áp hẳn lên.',
+        choices: [{ id: 'dish_back', textVi: 'Chúc bác luôn khỏe mạnh!', nextNodeId: 'root' }],
       },
     },
   },
 };
 
 // ---------------------------------------------------------------------------
-// Dynamic Regional & Role Dialogue Generator for all 40 Ambient Villagers
-// Guarantees zero dead clicks and warm, authentic Vietnamese interactions!
+// Dynamic Regional & Role Dialogue Generator for ALL 91 Villagers & Travelers
+// Covers ALL 24 Landmarks cleanly!
 // ---------------------------------------------------------------------------
 
 interface RegionLoreSnippet {
@@ -1452,93 +1144,180 @@ interface RegionLoreSnippet {
 const REGION_LORE: Record<LandmarkId, RegionLoreSnippet> = {
   lang_an_yen: {
     regionNameVi: 'Làng An Yên',
-    landmarkHintVi:
-      'Quanh giếng cổ làng mình lúc nào cũng mát lành. Từ đây bạn đi về Đông là qua Cầu Đá Rêu, lên Nam là Đài Vọng Cổ, sang Tây là Đồi Lúa Vàng.',
-    storyTipVi: 'Bác Năm quán trà và Chú Ba thợ mộc hay có chuyện thú vị để nhờ lữ khách lắm đấy!',
+    landmarkHintVi: 'Từ Làng An Yên đi Đông qua Cầu Đá Rêu, sang Tây Bắc là Đình Làng Cổ, đi xuôi Nam là cả hành trình xuyên Việt.',
+    storyTipVi: 'Bác Năm quán trà đang có hai việc hay lắm: hái hoa sen và chuyển Bức Thư Thiên Lý!',
     restHour: 17.5,
     restTextVi: 'Ngồi nghỉ hóng gió gốc đa tới lúc chiều buông màu hổ phách.',
   },
+  dinh_lang_co: {
+    regionNameVi: 'Đình Làng Cổ',
+    landmarkHintVi: 'Ngôi đình gỗ lim mái đao cong vút là nơi dân làng tụ hội đánh đu và xin xăm cầu an.',
+    storyTipVi: 'Bạn có thể bước thẳng vào gian trong xin quẻ xăm hoặc ra sân đình chơi Đánh Đu!',
+    restHour: 16.5,
+    restTextVi: 'Ngắm sân đình rợp bóng đa và cờ hội bay trong gió chiều.',
+  },
   cau_da_reu: {
     regionNameVi: 'Cầu Đá Rêu',
-    landmarkHintVi:
-      'Cây cầu vòm này nối đôi bờ sông đã hơn trăm năm. Qua bên kia bờ Đông rẽ trái là Bến Đò Chiều, rẽ phải là Chợ Phiên Ven Sông.',
-    storyTipVi: 'Bạn có thể gặp Họa Sĩ Minh Khôi hay dạo quanh đây vẽ bóng cầu trên mặt nước.',
+    landmarkHintVi: 'Cây cầu vòm cổ nối đôi bờ sông Bắc. Thành đá thấp hai bên có thể nhảy qua gọn gàng.',
+    storyTipVi: 'Họa Sĩ Minh Khôi hay đứng quanh cầu vẽ bóng rêu soi mặt nước.',
     restHour: 17.8,
     restTextVi: 'Chờ hoàng hôn nhuộm vàng mặt sông dưới chân cầu.',
   },
   ben_do_chieu: {
     regionNameVi: 'Bến Đò Chiều',
-    landmarkHintVi:
-      'Mũi cầu gỗ vươn thẳng ra khúc sông lặng sóng. Tối xuống thắp đèn lồng soi bóng xuống nước trông thơ mộng lắm.',
-    storyTipVi: 'Ông Hai lái đò đang trông mong có người phụ thắp sáng 3 chiếc đèn lồng trên bến đấy.',
+    landmarkHintVi: 'Mũi cầu gỗ vươn thẳng ra khúc sông lặng sóng, có bến hạ thủy thuyền tam bản.',
+    storyTipVi: 'Ông Hai lái đò đang mong có người phụ thắp sáng 3 chiếc đèn lồng trên bến.',
     restHour: 18.8,
     restTextVi: 'Ngồi nghe nước vỗ cầu gỗ tới khi hoàng hôn lên đèn.',
   },
+  cho_phien: {
+    regionNameVi: 'Chợ Phiên Ven Sông',
+    landmarkHintVi: 'Chợ nhộn nhịp nhất vào ngày mùng 1, 6, 11, 15, 21, 26 âm lịch với giá mua ưu đãi!',
+    storyTipVi: 'Cô Đào chủ sạp gốm đang cần 3 mảnh gỗ khắc và một hồi Trống hội mở phiên.',
+    restHour: 17.2,
+    restTextVi: 'Dạo chợ chờ lúc đèn lồng chiều bắt đầu thắp sáng.',
+  },
   doi_lua_vang: {
     regionNameVi: 'Đồi Lúa Vàng',
-    landmarkHintVi:
-      'Những bậc ruộng uốn lượn theo triền đồi quanh năm đầy nắng gió. Đi chếch Tây Nam sẽ tới Vườn Đào Thư Các, còn phía Bắc là đường sang Thác Bạc.',
-    storyTipVi: 'Quanh bờ ruộng hay có thảo dược cỏ mật và mảnh gỗ khắc cổ bị bỏ quên đấy.',
+    landmarkHintVi: 'Ruộng bậc thang uốn lượn vàng rực giữa nắng gió miền Bắc.',
+    storyTipVi: 'Đi tiếp về Nam sẽ tới Đài Vọng Cổ cao nhất vùng.',
     restHour: 16.8,
     restTextVi: 'Ngắm sóng lúa nghiêng mình trong nắng xế chiều.',
   },
   rung_truc_suong: {
     regionNameVi: 'Rừng Trúc Sương',
-    landmarkHintVi:
-      'Đi sâu qua rặng trúc là tới lối mòn dẫn thẳng sang Thác Bạc Khe Đá. Sương ở đây mát dịu cả ngày.',
-    storyTipVi: 'Bà Tư thầy thuốc ở gần am trúc cổ hay nhờ tìm lá bạc hà với trà Shan Tuyết.',
+    landmarkHintVi: 'Đi sâu về Tây là gặp Miếu Cổ Sương Mù, xuống Nam là Thác Bạc Khe Đá.',
+    storyTipVi: 'Bà Tư thầy thuốc hay nhờ hái 4 nhánh thảo dược sớm.',
     restHour: 6.5,
     restTextVi: 'Nghỉ ngơi đón làn sương sớm trắng xóa giữa rừng trúc.',
   },
+  mieu_co_suong_mu: {
+    regionNameVi: 'Miếu Cổ Sương Mù',
+    landmarkHintVi: 'Ngôi miếu đá cổ kính ẩn giữa sương rừng, cửa luôn mở rộng cho khách vào thắp hương.',
+    storyTipVi: 'Ông Địa có ống xăm cầu may và nhờ bạn tìm thảo dược thắp hương chúc phúc.',
+    restHour: 19.2,
+    restTextVi: 'Chờ đom đóm thắp sáng quanh mái ngói miếu cổ.',
+  },
+  thac_bac: {
+    regionNameVi: 'Thác Bạc Khe Đá',
+    landmarkHintVi: 'Ngọn thác nhiều tầng đổ xuống hồ nước xanh ngọc, cạnh phiến Đá Nguyện Ước.',
+    storyTipVi: 'Lại gần Đá Nguyện Ước bấm E để gửi điều ước theo làn hơi nước thác.',
+    restHour: 10.0,
+    restTextVi: 'Nghe tiếng thác đổ dưới nắng mai trong veo.',
+  },
   chua_co_dinh_may: {
     regionNameVi: 'Chùa Cổ Đỉnh Mây',
-    landmarkHintVi:
-      'Cửa chính điện Chùa Cổ luôn mở rộng! Bạn có thể bước vào bên trong thắp nén hương trầm và ngồi thiền trên bồ đoàn.',
-    storyTipVi: 'Tiểu Sư Tịnh Tâm ở sân chùa rất vui nếu bạn thỉnh một tiếng Đại Hồng Chung cầu an.',
+    landmarkHintVi: 'Chính điện mở rộng cửa đón khách vào thắp hương trầm, ngồi bồ đoàn và xin xăm.',
+    storyTipVi: 'Tiểu Sư Tịnh Tâm rất vui nếu bạn thỉnh một tiếng Đại Hồng Chung cầu an.',
     restHour: 6.2,
     restTextVi: 'Chờ bình minh dâng biển mây trắng ngang mái chùa.',
   },
   dai_vong_co: {
     regionNameVi: 'Đài Vọng Cổ',
-    landmarkHintVi:
-      'Đây là đỉnh núi cao nhất Đại Thung Lũng, nhìn thấy trọn cả dòng sông, ruộng lúa, chùa cổ và vườn đào.',
-    storyTipVi: 'Khi khám phá đủ 10 danh thắng và thắp sáng ngọn đèn trên đỉnh này, bầu trời đêm sẽ ngập tràn đèn trời!',
+    landmarkHintVi: 'Đỉnh núi cao nhất nhìn trọn cả núi sông miền Bắc lẫn đường sang miền Trung.',
+    storyTipVi: 'Thắp sáng ngọn đèn trên đỉnh này là một phần của hành trình Chinh Phục Thiên Lý!',
     restHour: 20.5,
     restTextVi: 'Chờ màn đêm buông xuống để ngắm ngàn sao trên đỉnh Vọng Cổ.',
   },
-  cho_phien: {
-    regionNameVi: 'Chợ Phiên Ven Sông',
-    landmarkHintVi:
-      'Chợ nằm ngay khúc sông uốn lượn phía Đông. Giữa sân có chiếc Trống hội lớn, lại gần bấm E là đánh vang rộn ràng cả bến!',
-    storyTipVi: 'Cô Đào chủ sạp gốm cổ đang cần 3 mảnh gỗ khắc và một hồi trống hội mở phiên đấy.',
-    restHour: 17.2,
-    restTextVi: 'Dạo chợ chờ lúc đèn lồng chiều bắt đầu thắp sáng.',
-  },
-  thac_bac: {
-    regionNameVi: 'Thác Bạc Khe Đá',
-    landmarkHintVi:
-      'Ngọn thác nhiều tầng đổ xuống hồ nước xanh ngọc quanh năm mát lạnh. Phiến Đá Nguyện Ước nằm ngay mép bắc hồ ngọc.',
-    storyTipVi: 'Lại gần Đá Nguyện Ước bấm E để gửi một lời chúc bình an theo hơi nước thác nhé!',
-    restHour: 10.0,
-    restTextVi: 'Nghe tiếng thác đổ dưới nắng mai trong veo.',
+  lang_gom_bat_trang: {
+    regionNameVi: 'Làng Gốm Bát Tràng',
+    landmarkHintVi: 'Lò gốm bầu đỏ lửa nung ra những bình men lam tuyệt đẹp.',
+    storyTipVi: 'Mua gốm Bát Tràng ngay tại lò rẻ nhất, đem vô Nam bán kiếm lời rất tốt!',
+    restHour: 16.0,
+    restTextVi: 'Ngắm khói lò gốm bay lên giữa nắng chiều yên ả.',
   },
   vuon_dao: {
     regionNameVi: 'Vườn Đào Thư Các',
-    landmarkHintVi:
-      'Thư Các gỗ trầm hương mở cửa đón khách vào ngồi đọc sách trên chiếu cói. Ngoài sân có tấm Bia Thơ Cổ dưới gốc đào.',
-    storyTipVi: 'Cụ Đồ Thanh sẽ rất mừng nếu bạn đọc Bia Thơ Cổ và gom 2 chiếc chuông gió về treo hiên.',
+    landmarkHintVi: 'Thư Các gỗ trầm hương mở cửa đón khách vào ngồi đọc sách trên chiếu cói.',
+    storyTipVi: 'Cụ Đồ Thanh mong bạn đọc Bia Thơ Cổ và gom 2 chiếc chuông gió về treo hiên.',
     restHour: 7.0,
     restTextVi: 'Ngắm nắng sớm rọi qua tán hoa đào hồng.',
+  },
+  nha_ruong_co: {
+    regionNameVi: 'Nhà Rường Cố Đô',
+    landmarkHintVi: 'Ngôi nhà rường gỗ lim chạm trổ tinh xảo mang đậm nét cố đô xứ Huế.',
+    storyTipVi: 'Bước vào gian trong nghỉ trên phản gỗ nghe tiếng đàn nguyệt trầm bổng.',
+    restHour: 17.5,
+    restTextVi: 'Lắng nghe gió chiều thổi qua vườn chè xanh cố đô.',
+  },
+  song_huong_ben_thuyen: {
+    regionNameVi: 'Bến Thuyền Sông Hương',
+    landmarkHintVi: 'Bến nước thơ mộng với hàng liễu rủ và những chiếc đèn hoa đăng trôi êm đềm.',
+    storyTipVi: 'Bạn có thể thả thuyền tam bản hoặc thả hoa đăng viết điều ước ngay tại bến!',
+    restHour: 19.0,
+    restTextVi: 'Chờ ánh trăng soi xuống mặt Sông Hương lấp lánh.',
+  },
+  chua_cau_hoi_an: {
+    regionNameVi: 'Chùa Cầu Hội An',
+    landmarkHintVi: 'Cây cầu mái ngói âm dương nối đôi bờ Thương Cảng Hội An sầm uất.',
+    storyTipVi: 'Đêm Rằm Tháng Bảy đèn lồng treo kín phố cổ đẹp không thể rời mắt!',
+    restHour: 18.5,
+    restTextVi: 'Ngắm ánh đèn lồng soi bóng xuống dòng nước bên cầu.',
+  },
+  thuong_cang_hoi_an: {
+    regionNameVi: 'Thương Cảng Hội An',
+    landmarkHintVi: 'Trung tâm giao thương sầm uất nơi hội tụ trầm hương, đường phèn và lụa tốt.',
+    storyTipVi: 'Thương Nhân Hạ đang nhờ một chuyến buôn xuống Chợ Nổi Miền Tây.',
+    restHour: 19.0,
+    restTextVi: 'Dạo phố đèn lồng rực sáng khi màn đêm buông xuống.',
+  },
+  quan_tro_dem_mua: {
+    regionNameVi: 'Quán Trọ Đêm Mưa',
+    landmarkHintVi: 'Nơi trú mưa lý tưởng với bếp than nấu cơm lam và sới Bầu Cua vui vẻ.',
+    storyTipVi: 'Bà Chủ Trọ giúp đóng dấu Bức Thư Thiên Lý và kể chuyện cổ vật Tháp Chăm!',
+    restHour: 20.0,
+    restTextVi: 'Ngồi bên bếp lửa nghe tiếng mưa tí tách ngoài mái hiên.',
+  },
+  deo_may_hai_van: {
+    regionNameVi: 'Đèo Mây Hải Vân',
+    landmarkHintVi: 'Con đèo mây phủ hùng vĩ nhìn xuống vịnh biển xanh ngút ngàn phía Nam.',
+    storyTipVi: 'Đừng quên ký họa góc trời Đèo Mây để mở khóa câu ca dao miền núi!',
+    restHour: 8.5,
+    restTextVi: 'Đón luồng gió mát thổi qua cổng đèo giữa biển mây.',
+  },
+  thap_co_cham_pa: {
+    regionNameVi: 'Tháp Cổ Chăm Pa',
+    landmarkHintVi: 'Ngọn tháp gạch đỏ rêu phong mở cửa dẫn thẳng vào bệ thờ cổ vật bên trong.',
+    storyTipVi: 'Khám phá cổ vật trong lòng tháp rồi báo tin cho Bà Chủ Trọ nhận thưởng nhé!',
+    restHour: 17.0,
+    restTextVi: 'Ngắm nắng hoàng hôn nhuộm đỏ rực bức tường gạch cổ.',
+  },
+  cho_noi_mien_tay: {
+    regionNameVi: 'Chợ Nổi Miền Tây',
+    landmarkHintVi: 'Khúc sông rộng tấp nập ghe xuồng bán trái cây, nước mắm nhĩ và chè hạt sen.',
+    storyTipVi: 'Mua nước mắm nhĩ ở đây đem ra miền Bắc bán sẽ lãi gần gấp đôi!',
+    restHour: 7.0,
+    restTextVi: 'Chờ phiên sáng rộn ràng tiếng rao ngọt lịm trên sông nước.',
+  },
+  lang_nha_la: {
+    regionNameVi: 'Làng Nhà Lá',
+    landmarkHintVi: 'Xóm dừa nước mát rượi phương Nam, có bếp nấu chè hạt sen thơm ngát.',
+    storyTipVi: 'Nằm nghỉ trên chõng tre nghe đờn ca tài tử thật thanh bình.',
+    restHour: 15.5,
+    restTextVi: 'Hóng gió mát rượi dưới rặng dừa nghiêng bóng.',
+  },
+  tram_dich_nam_bo: {
+    regionNameVi: 'Trạm Dịch Nam Bộ',
+    landmarkHintVi: 'Điểm cuối tuyến thư Thiên Lý Bắc – Nam, nơi sắm ngựa trạm và xe bò kéo.',
+    storyTipVi: 'Trạm Trưởng Minh luôn chào đón người giao Bức Thư Thiên Lý từ Làng An Yên.',
+    restHour: 17.0,
+    restTextVi: 'Nghỉ chân uống ấm nước vối mát bên chuồng ngựa trạm.',
+  },
+  vinh_bien_ngoc: {
+    regionNameVi: 'Vịnh Biển Ngọc',
+    landmarkHintVi: 'Bãi cát trắng mịn và cầu tàu dài vươn ra vịnh biển xanh mở rộng chân trời.',
+    storyTipVi: 'Sắm thuyền buồm gỗ (220 xu) rồi hạ thủy tại cầu tàu để căng buồm ra khơi!',
+    restHour: 17.6,
+    restTextVi: 'Ngắm hoàng hôn buông xuống mặt biển xanh ngọc.',
   },
 };
 
 const generatedDialogueCache = new Map<NpcId, DialogueGraph>();
 
 /**
- * Returns the DialogueGraph for ANY of the 50 NPCs:
- * - Named story NPCs return their hand-authored branching graph from `DIALOGUE_GRAPHS`.
- * - Ambient regional villagers return a cached, region- and role-aware branching graph
- *   with warm Vietnamese dialogue, local lore, helpful quest hints, and optional rest.
+ * Returns the DialogueGraph for ANY of the 105 NPCs:
+ * - 14 Named story NPCs return their hand-authored branching graph from `DIALOGUE_GRAPHS`.
+ * - 91 Villagers & Inter-Village Travelers return a cached, region- and role-aware graph!
  */
 export function getDialogueGraphForNpc(npcId: NpcId): DialogueGraph {
   const authored = DIALOGUE_GRAPHS[npcId];
@@ -1550,6 +1329,14 @@ export function getDialogueGraphForNpc(npcId: NpcId): DialogueGraph {
   const def = getNpcDefById(npcId);
   const lore = REGION_LORE[def.homeLandmark] ?? REGION_LORE.lang_an_yen;
 
+  const rootChoices: DialogueChoice[] = [
+    { id: 'ask_region', textVi: `Ở ${lore.regionNameVi} có cảnh nào đẹp ạ?`, nextNodeId: 'region_info' },
+    { id: 'ask_tip', textVi: 'Có ai quanh đây cần giúp đỡ hoặc buôn bán gì không ạ?', nextNodeId: 'local_tip' },
+    makeShareDishChoice(def.nameVi, 'dish_thanks'),
+    { id: 'rest_here', textVi: 'Ngồi nghỉ ngắm cảnh một lát cùng bạn nhé.', nextNodeId: 'rest_done', onSelectAction: { type: 'rest_time', targetHour: lore.restHour } },
+    { id: 'bye', textVi: `Chào ${def.nameVi}, cháu đi dạo tiếp nhé!`, nextNodeId: null },
+  ];
+
   const graph: DialogueGraph = {
     npcId: def.id,
     entryNodeId: 'root',
@@ -1559,29 +1346,7 @@ export function getDialogueGraphForNpc(npcId: NpcId): DialogueGraph {
         speakerNameVi: def.nameVi,
         speakerTitleVi: def.titleVi,
         textVi: def.greetingVi,
-        choices: [
-          {
-            id: 'ask_region',
-            textVi: `Ở ${lore.regionNameVi} có cảnh nào đẹp ạ?`,
-            nextNodeId: 'region_info',
-          },
-          {
-            id: 'ask_tip',
-            textVi: 'Có ai quanh đây cần giúp đỡ không ạ?',
-            nextNodeId: 'local_tip',
-          },
-          {
-            id: 'rest_here',
-            textVi: 'Ngồi nghỉ ngắm cảnh một lát cùng bạn nhé.',
-            nextNodeId: 'rest_done',
-            onSelectAction: { type: 'rest_time', targetHour: lore.restHour },
-          },
-          {
-            id: 'bye',
-            textVi: `Chào ${def.nameVi}, cháu đi dạo tiếp nhé!`,
-            nextNodeId: null,
-          },
-        ],
+        choices: rootChoices,
       },
       region_info: {
         id: 'region_info',
@@ -1589,21 +1354,9 @@ export function getDialogueGraphForNpc(npcId: NpcId): DialogueGraph {
         speakerTitleVi: def.titleVi,
         textVi: lore.landmarkHintVi,
         choices: [
-          {
-            id: 'region_tip',
-            textVi: 'Thú vị quá, còn chuyện gì quanh đây nữa không?',
-            nextNodeId: 'local_tip',
-          },
-          {
-            id: 'region_back',
-            textVi: 'Cảm ơn bạn chia sẻ nhé.',
-            nextNodeId: 'root',
-          },
-          {
-            id: 'region_bye',
-            textVi: 'Cháu đi ngắm cảnh ngay đây!',
-            nextNodeId: null,
-          },
+          { id: 'region_tip', textVi: 'Thú vị quá, còn chuyện gì quanh đây nữa không?', nextNodeId: 'local_tip' },
+          { id: 'region_back', textVi: 'Cảm ơn bạn chia sẻ nhé.', nextNodeId: 'root' },
+          { id: 'region_bye', textVi: 'Cháu đi ngắm cảnh ngay đây!', nextNodeId: null },
         ],
       },
       local_tip: {
@@ -1612,30 +1365,23 @@ export function getDialogueGraphForNpc(npcId: NpcId): DialogueGraph {
         speakerTitleVi: def.titleVi,
         textVi: lore.storyTipVi,
         choices: [
-          {
-            id: 'tip_back',
-            textVi: 'Cảm ơn nhiều nhé, cháu hỏi thêm chút.',
-            nextNodeId: 'root',
-          },
-          {
-            id: 'tip_bye',
-            textVi: 'Cháu nhớ rồi, tạm biệt nhé!',
-            nextNodeId: null,
-          },
+          { id: 'tip_back', textVi: 'Cảm ơn nhiều nhé, cháu hỏi thêm chút.', nextNodeId: 'root' },
+          { id: 'tip_bye', textVi: 'Cháu nhớ rồi, tạm biệt nhé!', nextNodeId: null },
         ],
+      },
+      dish_thanks: {
+        id: 'dish_thanks',
+        speakerNameVi: def.nameVi,
+        speakerTitleVi: def.titleVi,
+        textVi: 'Ôi cảm ơn bạn hiền! Đi đường xa vẫn nghĩ tới mời bà con món ngon thế này thật ấm lòng.',
+        choices: [{ id: 'dish_back', textVi: 'Chúc bạn luôn vui vẻ!', nextNodeId: 'root' }],
       },
       rest_done: {
         id: 'rest_done',
         speakerNameVi: def.nameVi,
         speakerTitleVi: def.titleVi,
         textVi: lore.restTextVi,
-        choices: [
-          {
-            id: 'rest_bye',
-            textVi: 'Thật thư thái, cảm ơn bạn nhiều!',
-            nextNodeId: null,
-          },
-        ],
+        choices: [{ id: 'rest_bye', textVi: 'Thật thư thái, cảm ơn bạn nhiều!', nextNodeId: null }],
       },
     },
   };

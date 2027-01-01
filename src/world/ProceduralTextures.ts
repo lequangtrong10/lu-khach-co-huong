@@ -68,6 +68,9 @@ export class ProceduralTextures {
   readonly mistSprite: THREE.CanvasTexture;
   readonly petalSprite: THREE.CanvasTexture;
   readonly scrollTex: THREE.CanvasTexture;
+  readonly chamBrickColor: THREE.CanvasTexture;
+  readonly hoiAnWallColor: THREE.CanvasTexture;
+  readonly cobaltCeramicColor: THREE.CanvasTexture;
 
   private readonly allTextures: THREE.CanvasTexture[] = [];
 
@@ -94,6 +97,9 @@ export class ProceduralTextures {
     this.mistSprite = this.register(this.createMistSprite());
     this.petalSprite = this.register(this.createPetalSprite());
     this.scrollTex = this.register(this.createScrollTex());
+    this.chamBrickColor = this.register(this.createChamBrickColor());
+    this.hoiAnWallColor = this.register(this.createHoiAnWallColor());
+    this.cobaltCeramicColor = this.register(this.createCobaltCeramicColor());
   }
 
   private register(tex: THREE.CanvasTexture): THREE.CanvasTexture {
@@ -732,6 +738,120 @@ export class ProceduralTextures {
       srgb: true,
       wrap: THREE.ClampToEdgeWrapping,
     });
+  }
+
+  // Carved weathered terracotta red brick for Tháp Cổ Chăm Pa
+  private createChamBrickColor(): THREE.CanvasTexture {
+    const size = 256;
+    const { canvas, ctx } = makeCanvas(size);
+    const rng = mulberry32(1108);
+
+    ctx.fillStyle = '#9c4128';
+    ctx.fillRect(0, 0, size, size);
+
+    const rows = 12;
+    const cols = 6;
+    const rh = size / rows;
+    const cw = size / cols;
+    for (let r = 0; r < rows; r++) {
+      const off = r % 2 === 1 ? cw * 0.5 : 0;
+      for (let c = -1; c <= cols; c++) {
+        const x = c * cw + off;
+        const y = r * rh;
+        const v = rng();
+        const rr = Math.floor(156 + v * 40);
+        const gg = Math.floor(62 + v * 26);
+        const bb = Math.floor(38 + v * 18);
+        ctx.fillStyle = `rgb(${rr},${gg},${bb})`;
+        ctx.fillRect(x + 1.5, y + 1.5, cw - 3, rh - 3);
+
+        if (rng() > 0.72) {
+          ctx.fillStyle = `rgba(82, 92, 58, ${0.14 + rng() * 0.16})`;
+          ctx.beginPath();
+          ctx.arc(x + rng() * cw, y + rng() * rh, 3 + rng() * 7, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
+    // Subtle carved sandstone relief bands
+    ctx.fillStyle = 'rgba(218, 174, 128, 0.22)';
+    ctx.fillRect(0, size * 0.24, size, 8);
+    ctx.fillRect(0, size * 0.74, size, 8);
+
+    return configureTexture(canvas, { srgb: true, repeatX: 2, repeatY: 2 });
+  }
+
+  // Iconic warm saffron-yellow weathered plaster for Thương Cảng Hội An
+  private createHoiAnWallColor(): THREE.CanvasTexture {
+    const size = 256;
+    const { canvas, ctx } = makeCanvas(size);
+    const rng = mulberry32(1209);
+
+    const grad = ctx.createLinearGradient(0, 0, 0, size);
+    grad.addColorStop(0, '#efc156');
+    grad.addColorStop(0.65, '#e2ac42');
+    grad.addColorStop(1, '#b88c3b');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+
+    for (let i = 0; i < 360; i++) {
+      const x = rng() * size;
+      const y = rng() * size;
+      const r = 5 + rng() * 18;
+      ctx.fillStyle =
+        rng() > 0.45
+          ? `rgba(255, 226, 138, ${0.06 + rng() * 0.08})`
+          : `rgba(148, 108, 42, ${0.06 + rng() * 0.08})`;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    for (let i = 0; i < 38; i++) {
+      const x = rng() * size;
+      const h = 24 + rng() * 64;
+      ctx.fillStyle = 'rgba(112, 96, 54, 0.1)';
+      ctx.fillRect(x, size - h, 2 + rng() * 4, h);
+    }
+
+    return configureTexture(canvas, { srgb: true, repeatX: 1, repeatY: 1 });
+  }
+
+  // Traditional Bát Tràng white & cobalt blue floral ceramic glaze
+  private createCobaltCeramicColor(): THREE.CanvasTexture {
+    const size = 128;
+    const { canvas, ctx } = makeCanvas(size);
+
+    ctx.fillStyle = '#ece9df';
+    ctx.fillRect(0, 0, size, size);
+
+    ctx.fillStyle = '#25508f';
+    ctx.fillRect(0, 8, size, 8);
+    ctx.fillRect(0, size - 16, size, 8);
+    ctx.fillStyle = '#3c6db4';
+    ctx.fillRect(0, 20, size, 3);
+    ctx.fillRect(0, size - 23, size, 3);
+
+    // Repeating lotus motif around belly
+    for (let i = 0; i < 4; i++) {
+      const cx = 16 + i * 32;
+      const cy = size * 0.5;
+      ctx.fillStyle = '#2d5ca0';
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, 8, 14, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ece9df';
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, 4, 8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#4e7dc2';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    return configureTexture(canvas, { srgb: true, repeatX: 2, repeatY: 1 });
   }
 
   dispose(): void {

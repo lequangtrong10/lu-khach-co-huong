@@ -1,26 +1,43 @@
 import {
   ALL_LANDMARK_IDS,
   ALL_QUEST_IDS,
+  type ActivityModalKind,
   type AudioSettings,
+  type CalendarWeatherState,
   type CameraViewMode,
   type CollectibleKind,
   type DialogueViewState,
+  type FestivalKind,
+  type FortuneSlip,
   type GameStateSnapshot,
+  type GearId,
   type InteractableTarget,
   type LandmarkId,
+  type LanternWishEntry,
   type ModalKind,
   type QuestDef,
   type QuestId,
   type QuestObjective,
   type QuestProgress,
   type QuestStatus,
-  type SaveDataV2,
+  type RecipeId,
+  type RegionalMusicStyle,
+  type SaveDataV3,
+  type SeasonId,
   type TimeOfDayPhase,
   type TimeOfDayState,
   type ToastEvent,
+  type TradeGoodId,
   type Vec3,
+  type VehicleMode,
+  type WeatherKind,
 } from '../types';
-import { getGroundedPos, getLandmarkById } from '../world/TerrainHeight';
+import {
+  getEffectiveWaterLevel,
+  getGroundedPos,
+  getLandmarkById,
+  getRegionZone,
+} from '../world/TerrainHeight';
 import { eventBus, type GameEventBus } from './EventBus';
 
 export const DEFAULT_AUDIO_SETTINGS: AudioSettings = {
@@ -32,9 +49,12 @@ export const DEFAULT_AUDIO_SETTINGS: AudioSettings = {
   muted: false,
 };
 
-export const INITIAL_PLAYER_SPAWN: Vec3 = getGroundedPos(0, 11);
-export const INITIAL_PLAYER_YAW = Math.PI; // Facing -Z toward Làng An Yên square
+export const INITIAL_PLAYER_SPAWN: Vec3 = getGroundedPos(0, -229);
+export const INITIAL_PLAYER_YAW = Math.PI; // Facing -Z (north) toward Làng An Yên square, Bác Năm & Cô Mây
 export const INITIAL_HOUR = 9.0;
+export const STARTER_COINS = 150;
+export const STARTER_STAMINA = 100;
+export const STARTER_UNLOCKED_VEHICLES: readonly VehicleMode[] = ['foot', 'sampan'] as const;
 
 export function getTimePhase(hour: number): TimeOfDayPhase {
   const h = ((hour % 24) + 24) % 24;
@@ -47,6 +67,29 @@ export function getTimePhase(hour: number): TimeOfDayPhase {
 export function normalizeHour(hour: number): number {
   if (!Number.isFinite(hour)) return INITIAL_HOUR;
   return ((hour % 24) + 24) % 24;
+}
+
+export function getSeasonForLunarMonth(lunarMonth: number): SeasonId {
+  const m = ((Math.floor(lunarMonth) - 1) % 12 + 12) % 12 + 1;
+  if (m <= 3) return 'spring';
+  if (m <= 6) return 'summer';
+  if (m <= 9) return 'autumn';
+  return 'winter';
+}
+
+export function getFestivalForLunarDate(
+  lunarDay: number,
+  lunarMonth: number,
+): FestivalKind {
+  if (lunarMonth === 1 && lunarDay >= 1 && lunarDay <= 5) return 'tet';
+  if (lunarMonth === 7 && lunarDay >= 14 && lunarDay <= 16) return 'ram_thang_bay';
+  return 'none';
+}
+
+export function getDefaultRainIntensity(weather: WeatherKind): number {
+  if (weather === 'flood') return 0.9;
+  if (weather === 'rain') return 0.65;
+  return 0;
 }
 
 function createEmptyQuestRecord(): Record<QuestId, QuestProgress> {
@@ -106,6 +149,7 @@ export class GameStateStore {
   private dialogueVars: Record<string, string | number | boolean> = {};
   private audio: AudioSettings = { ...DEFAULT_AUDIO_SETTINGS };
   private activeModal: ModalKind = 'none';
+  private activeActivity: ActivityModalKind | null = null;
   private activeDialogue: DialogueViewState | null = null;
   private nearestInteractable: InteractableTarget | null = null;
   private photosTaken = 0;
@@ -122,6 +166,35 @@ export class GameStateStore {
   private poemsReadCount = 0;
   private seatsRestedCount = 0;
 
+  // Expansion 3.0 state: Thiên Lý Việt Nam
+  private coins = STARTER_COINS;
+  private stamina = STARTER_STAMINA;
+  private vehicleMode: VehicleMode = 'foot';
+  private unlockedVehicles = new Set<VehicleMode>(STARTER_UNLOCKED_VEHICLES);
+  private ownedGear = new Set<GearId>();
+  private inventoryGoods: Partial<Record<TradeGoodId, number>> = {};
+  private inventoryDishes: Partial<Record<RecipeId, number>> = {};
+  private sketchedLandmarks = new Set<LandmarkId>();
+  private collectedCaDaoIds = new Set<string>();
+  private lastFortuneSlipId: string | null = null;
+  private lastFortuneDay: number | null = null;
+  private lunarDay = 1;
+  private lunarMonth = 1;
+  private season: SeasonId = 'spring';
+  private weather: WeatherKind = 'sunny';
+  private festival: FestivalKind = 'none';
+  private weatherAutoCycle = true;
+  private rainIntensity = 0;
+  private musicStyle: RegionalMusicStyle = 'auto';
+  private wishesLaunched: LanternWishEntry[] = [];
+  private minigamesPlayedCount = 0;
+  private mealsCookedCount = 0;
+  private tradesCompletedCount = 0;
+  private dishesSharedCount = 0;
+  private relicsFoundCount = 0;
+  private isSwimming = false;
+  private isSheltered = false;
+
   constructor(bus: GameEventBus = eventBus) {
     this.bus = bus;
   }
@@ -130,12 +203,29 @@ export class GameStateStore {
     return this.bus;
   }
 
+  getCalendarWeatherState(): CalendarWeatherState {
+    const floodActive = this.weather === 'flood';
+    return {
+      lunarDay: this.lunarDay,
+      lunarMonth: this.lunarMonth,
+      season: this.season,
+      weather: this.weather,
+      festival: this.festival,
+      isMarketDay: this.lunarDay % 5 === 1,
+      floodActive,
+      autoCycle: this.weatherAutoCycle,
+      rainIntensity: this.rainIntensity,
+    };
+  }
+
   getSnapshot(): GameStateSnapshot {
+    const calendarWeather = this.getCalendarWeatherState();
     return {
       started: this.started,
       playerPos: { ...this.playerPos },
       playerYaw: this.playerYaw,
       currentLandmark: this.currentLandmark,
+      currentZone: getRegionZone(this.playerPos.x, this.playerPos.z),
       time: { ...this.time },
       discoveredLandmarks: Array.from(this.discoveredLandmarks),
       collectedIds: Array.from(this.collectedIds),
@@ -146,6 +236,7 @@ export class GameStateStore {
       dialogueVars: { ...this.dialogueVars },
       audio: { ...this.audio },
       activeModal: this.activeModal,
+      activeActivity: this.activeActivity,
       activeDialogue: this.activeDialogue
         ? {
             ...this.activeDialogue,
@@ -164,11 +255,39 @@ export class GameStateStore {
       lanternsReleasedCount: this.lanternsReleasedCount,
       cameraMode: this.cameraMode,
       isSitting: this.isSitting,
+      isSwimming: this.isSwimming,
+      isSheltered: this.isSheltered,
+      effectiveWaterLevel: getEffectiveWaterLevel(calendarWeather.floodActive),
       incenseLitCount: this.incenseLitCount,
       drumsPlayedCount: this.drumsPlayedCount,
       wishesMadeCount: this.wishesMadeCount,
       poemsReadCount: this.poemsReadCount,
       seatsRestedCount: this.seatsRestedCount,
+      coins: this.coins,
+      stamina: this.stamina,
+      vehicleMode: this.vehicleMode,
+      unlockedVehicles: Array.from(this.unlockedVehicles),
+      ownedGear: Array.from(this.ownedGear),
+      inventoryGoods: { ...this.inventoryGoods },
+      inventoryDishes: { ...this.inventoryDishes },
+      sketchedLandmarks: Array.from(this.sketchedLandmarks),
+      collectedCaDaoIds: Array.from(this.collectedCaDaoIds),
+      lastFortuneSlipId: this.lastFortuneSlipId,
+      lastFortuneDay: this.lastFortuneDay,
+      lunarDay: this.lunarDay,
+      lunarMonth: this.lunarMonth,
+      season: this.season,
+      weather: this.weather,
+      festival: this.festival,
+      weatherAutoCycle: this.weatherAutoCycle,
+      calendarWeather,
+      musicStyle: this.musicStyle,
+      wishesLaunched: this.wishesLaunched.map((w) => ({ ...w })),
+      minigamesPlayedCount: this.minigamesPlayedCount,
+      mealsCookedCount: this.mealsCookedCount,
+      tradesCompletedCount: this.tradesCompletedCount,
+      dishesSharedCount: this.dishesSharedCount,
+      relicsFoundCount: this.relicsFoundCount,
     };
   }
 
@@ -209,6 +328,441 @@ export class GameStateStore {
     this.bus.emit('player:sitting_changed', { isSitting, seatId });
     this.emitStateChanged();
   }
+
+  setIsSwimming(isSwimming: boolean): void {
+    if (this.isSwimming === isSwimming) return;
+    this.isSwimming = isSwimming;
+    this.bus.emit('player:swimming_changed', { isSwimming });
+    this.emitStateChanged();
+  }
+
+  setIsSheltered(isSheltered: boolean, interiorId: string | null = null): void {
+    if (this.isSheltered === isSheltered) return;
+    this.isSheltered = isSheltered;
+    this.bus.emit('player:shelter_changed', { isSheltered, interiorId });
+    this.emitStateChanged();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Expansion 3.0 Mutators: Vehicles, Coins, Stamina, Economy, Cooking, Culture
+  // ---------------------------------------------------------------------------
+
+  unlockVehicle(mode: VehicleMode): boolean {
+    if (this.unlockedVehicles.has(mode)) return false;
+    this.unlockedVehicles.add(mode);
+    this.bus.emit('vehicle:unlocked', { mode });
+    this.emitStateChanged();
+    return true;
+  }
+
+  hasVehicle(mode: VehicleMode): boolean {
+    return this.unlockedVehicles.has(mode);
+  }
+
+  setVehicleMode(mode: VehicleMode): boolean {
+    if (!this.unlockedVehicles.has(mode)) return false;
+    if (this.vehicleMode === mode) return true;
+    const previous = this.vehicleMode;
+    this.vehicleMode = mode;
+    if (this.isSitting && mode !== 'foot') {
+      this.isSitting = false;
+      this.bus.emit('player:sitting_changed', { isSitting: false });
+    }
+    this.bus.emit('vehicle:changed', { mode, previous });
+    this.emitStateChanged();
+    return true;
+  }
+
+  addCoins(delta: number, reason?: string): number {
+    if (!Number.isFinite(delta) || delta === 0) return this.coins;
+    const rounded = Math.trunc(delta);
+    const next = Math.max(0, this.coins + rounded);
+    const actualDelta = next - this.coins;
+    this.coins = next;
+    if (actualDelta !== 0) {
+      this.bus.emit('economy:coins_changed', {
+        coins: this.coins,
+        delta: actualDelta,
+        reason,
+      });
+      if (actualDelta > 0) {
+        this.bus.emit('audio:cue', { cue: 'coin_clink' });
+      }
+      this.emitStateChanged();
+    }
+    return this.coins;
+  }
+
+  spendCoins(amount: number, reason?: string): boolean {
+    if (!Number.isFinite(amount) || amount < 0) return false;
+    const cost = Math.trunc(amount);
+    if (cost === 0) return true;
+    if (this.coins < cost) return false;
+    this.coins -= cost;
+    this.bus.emit('economy:coins_changed', {
+      coins: this.coins,
+      delta: -cost,
+      reason,
+    });
+    this.bus.emit('audio:cue', { cue: 'coin_clink' });
+    this.emitStateChanged();
+    return true;
+  }
+
+  setStamina(value: number, emitChange = false): number {
+    if (!Number.isFinite(value)) return this.stamina;
+    const clamped = Math.max(0, Math.min(100, value));
+    if (Math.abs(clamped - this.stamina) < 1e-4) return this.stamina;
+    this.stamina = clamped;
+    this.bus.emit('player:stamina_changed', { stamina: this.stamina });
+    if (emitChange) {
+      this.emitStateChanged();
+    }
+    return this.stamina;
+  }
+
+  adjustStamina(delta: number, emitChange = false): number {
+    return this.setStamina(this.stamina + delta, emitChange);
+  }
+
+  addGear(gearId: GearId): boolean {
+    if (this.ownedGear.has(gearId)) return false;
+    this.ownedGear.add(gearId);
+    this.bus.emit('economy:gear_acquired', { gearId });
+    this.bus.emit('audio:cue', { cue: 'chime_collect' });
+    this.emitStateChanged();
+    return true;
+  }
+
+  hasGear(gearId: GearId): boolean {
+    return this.ownedGear.has(gearId);
+  }
+
+  getTradeGoodCount(goodId: TradeGoodId): number {
+    return this.inventoryGoods[goodId] ?? 0;
+  }
+
+  addTradeGood(goodId: TradeGoodId, qty = 1): number {
+    const count = Math.max(0, Math.floor(qty));
+    if (count === 0) return this.getTradeGoodCount(goodId);
+    const next = this.getTradeGoodCount(goodId) + count;
+    this.inventoryGoods[goodId] = next;
+    this.emitStateChanged();
+    return next;
+  }
+
+  removeTradeGood(goodId: TradeGoodId, qty = 1): boolean {
+    const count = Math.max(0, Math.floor(qty));
+    const current = this.getTradeGoodCount(goodId);
+    if (count === 0) return true;
+    if (current < count) return false;
+    const next = current - count;
+    if (next === 0) {
+      delete this.inventoryGoods[goodId];
+    } else {
+      this.inventoryGoods[goodId] = next;
+    }
+    this.emitStateChanged();
+    return true;
+  }
+
+  recordTrade(
+    goodId: TradeGoodId,
+    action: 'buy' | 'sell',
+    quantity: number,
+    totalCoins: number,
+  ): boolean {
+    const qty = Math.max(1, Math.floor(quantity));
+    const price = Math.max(0, Math.floor(totalCoins));
+    if (action === 'buy') {
+      if (this.coins < price) return false;
+      this.coins -= price;
+      this.inventoryGoods[goodId] = this.getTradeGoodCount(goodId) + qty;
+      this.bus.emit('economy:coins_changed', {
+        coins: this.coins,
+        delta: -price,
+        reason: `buy_${goodId}`,
+      });
+    } else {
+      if (this.getTradeGoodCount(goodId) < qty) return false;
+      const next = this.getTradeGoodCount(goodId) - qty;
+      if (next === 0) delete this.inventoryGoods[goodId];
+      else this.inventoryGoods[goodId] = next;
+      this.coins += price;
+      this.bus.emit('economy:coins_changed', {
+        coins: this.coins,
+        delta: price,
+        reason: `sell_${goodId}`,
+      });
+    }
+    this.tradesCompletedCount += 1;
+    this.bus.emit('economy:trade_completed', {
+      goodId,
+      action,
+      quantity: qty,
+      totalCoins: price,
+    });
+    this.bus.emit('audio:cue', { cue: 'coin_clink' });
+    this.emitStateChanged();
+    return true;
+  }
+
+  getDishCount(recipeId: RecipeId): number {
+    return this.inventoryDishes[recipeId] ?? 0;
+  }
+
+  addDish(recipeId: RecipeId, qty = 1): number {
+    const count = Math.max(0, Math.floor(qty));
+    if (count === 0) return this.getDishCount(recipeId);
+    const next = this.getDishCount(recipeId) + count;
+    this.inventoryDishes[recipeId] = next;
+    this.emitStateChanged();
+    return next;
+  }
+
+  cookMeal(recipeId: RecipeId): number {
+    this.inventoryDishes[recipeId] = this.getDishCount(recipeId) + 1;
+    this.mealsCookedCount += 1;
+    this.bus.emit('cooking:meal_cooked', {
+      recipeId,
+      totalCooked: this.mealsCookedCount,
+    });
+    this.bus.emit('audio:cue', { cue: 'cook_sizzle' });
+    this.emitStateChanged();
+    return this.mealsCookedCount;
+  }
+
+  consumeDish(recipeId: RecipeId, staminaRestore = 35): boolean {
+    const current = this.getDishCount(recipeId);
+    if (current <= 0) return false;
+    if (current === 1) delete this.inventoryDishes[recipeId];
+    else this.inventoryDishes[recipeId] = current - 1;
+    const prev = this.stamina;
+    this.stamina = Math.min(100, this.stamina + Math.max(0, staminaRestore));
+    const restored = this.stamina - prev;
+    this.bus.emit('player:stamina_changed', { stamina: this.stamina });
+    this.bus.emit('cooking:dish_consumed', { recipeId, staminaRestored: restored });
+    this.emitStateChanged();
+    return true;
+  }
+
+  shareDish(recipeId: RecipeId): boolean {
+    const current = this.getDishCount(recipeId);
+    if (current <= 0) return false;
+    if (current === 1) delete this.inventoryDishes[recipeId];
+    else this.inventoryDishes[recipeId] = current - 1;
+    this.dishesSharedCount += 1;
+    this.bus.emit('cooking:dish_shared', {
+      recipeId,
+      totalShared: this.dishesSharedCount,
+    });
+    this.emitStateChanged();
+    return true;
+  }
+
+  recordSketch(landmarkId: LandmarkId): boolean {
+    if (!ALL_LANDMARK_IDS.includes(landmarkId)) return false;
+    if (this.sketchedLandmarks.has(landmarkId)) return false;
+    this.sketchedLandmarks.add(landmarkId);
+    this.bus.emit('sketch:completed', {
+      landmarkId,
+      totalSketches: this.sketchedLandmarks.size,
+    });
+    this.bus.emit('audio:cue', { cue: 'sketch_pencil' });
+    this.emitStateChanged();
+    return true;
+  }
+
+  hasSketched(landmarkId: LandmarkId): boolean {
+    return this.sketchedLandmarks.has(landmarkId);
+  }
+
+  collectCaDao(id: string): boolean {
+    if (!id || this.collectedCaDaoIds.has(id)) return false;
+    this.collectedCaDaoIds.add(id);
+    this.bus.emit('cadao:collected', {
+      id,
+      totalCollected: this.collectedCaDaoIds.size,
+    });
+    this.bus.emit('audio:cue', { cue: 'chime_collect' });
+    this.emitStateChanged();
+    return true;
+  }
+
+  hasCaDao(id: string): boolean {
+    return this.collectedCaDaoIds.has(id);
+  }
+
+  recordFortuneSlip(slip: FortuneSlip): void {
+    this.lastFortuneSlipId = slip.id;
+    this.lastFortuneDay = this.lunarDay;
+    if (slip.coinDelta !== 0) {
+      this.coins = Math.max(0, this.coins + Math.trunc(slip.coinDelta));
+      this.bus.emit('economy:coins_changed', {
+        coins: this.coins,
+        delta: Math.trunc(slip.coinDelta),
+        reason: `fortune_${slip.id}`,
+      });
+    }
+    this.bus.emit('fortune:drawn', { slip, lunarDay: this.lunarDay });
+    this.bus.emit('audio:cue', { cue: 'fortune_shake' });
+    this.emitStateChanged();
+  }
+
+  launchLanternWish(text: string, position?: Vec3): number {
+    const trimmed = text.trim().slice(0, 120) || 'Bình an vạn dặm';
+    this.wishesLaunched.push({ text: trimmed, createdAt: Date.now() });
+    this.lanternsReleasedCount += 1;
+    this.bus.emit('lantern_wish:launched', {
+      text: trimmed,
+      totalWishes: this.wishesLaunched.length,
+      position: position ? { ...position } : undefined,
+    });
+    if (position) {
+      this.bus.emit('world:sky_lantern_released', {
+        position: { ...position },
+        totalCount: this.lanternsReleasedCount,
+      });
+    }
+    this.bus.emit('audio:cue', { cue: 'lantern_light', position });
+    this.emitStateChanged();
+    return this.wishesLaunched.length;
+  }
+
+  recordMinigameResult(
+    kind: 'dice' | 'swing' | 'lantern',
+    won: boolean,
+    coinDelta = 0,
+  ): number {
+    this.minigamesPlayedCount += 1;
+    if (coinDelta !== 0) {
+      const delta = Math.trunc(coinDelta);
+      this.coins = Math.max(0, this.coins + delta);
+      this.bus.emit('economy:coins_changed', {
+        coins: this.coins,
+        delta,
+        reason: `minigame_${kind}`,
+      });
+    }
+    this.bus.emit('minigame:completed', {
+      kind,
+      won,
+      coinDelta: Math.trunc(coinDelta),
+      totalPlayed: this.minigamesPlayedCount,
+    });
+    this.emitStateChanged();
+    return this.minigamesPlayedCount;
+  }
+
+  findRelic(position?: Vec3): number {
+    this.relicsFoundCount += 1;
+    this.bus.emit('relic:found', {
+      count: this.relicsFoundCount,
+      position: position ? { ...position } : undefined,
+    });
+    this.bus.emit('audio:cue', { cue: 'discovery_fanfare', position });
+    this.emitStateChanged();
+    return this.relicsFoundCount;
+  }
+
+  setCalendarState(
+    partial: Partial<{
+      lunarDay: number;
+      lunarMonth: number;
+      season: SeasonId;
+      weather: WeatherKind;
+      festival: FestivalKind;
+      autoCycle: boolean;
+      rainIntensity: number;
+    }>,
+  ): void {
+    if (partial.lunarDay !== undefined && Number.isFinite(partial.lunarDay)) {
+      this.lunarDay = Math.max(1, Math.min(30, Math.floor(partial.lunarDay)));
+    }
+    if (partial.lunarMonth !== undefined && Number.isFinite(partial.lunarMonth)) {
+      this.lunarMonth = Math.max(1, Math.min(12, Math.floor(partial.lunarMonth)));
+    }
+    if (partial.season !== undefined) {
+      this.season = partial.season;
+    } else if (partial.lunarMonth !== undefined) {
+      this.season = getSeasonForLunarMonth(this.lunarMonth);
+    }
+    if (partial.weather !== undefined) {
+      this.weather = partial.weather;
+      if (partial.rainIntensity === undefined) {
+        this.rainIntensity = getDefaultRainIntensity(this.weather);
+      }
+    }
+    if (partial.rainIntensity !== undefined && Number.isFinite(partial.rainIntensity)) {
+      this.rainIntensity = Math.max(0, Math.min(1, partial.rainIntensity));
+    }
+    if (partial.festival !== undefined) {
+      this.festival = partial.festival;
+    } else if (partial.lunarDay !== undefined || partial.lunarMonth !== undefined) {
+      this.festival = getFestivalForLunarDate(this.lunarDay, this.lunarMonth);
+    }
+    if (partial.autoCycle !== undefined) {
+      this.weatherAutoCycle = partial.autoCycle;
+    }
+    this.bus.emit('calendar:changed', this.getCalendarWeatherState());
+    this.emitStateChanged();
+  }
+
+  advanceLunarDay(days = 1): void {
+    const step = Math.max(1, Math.floor(days));
+    const totalDays = (this.lunarMonth - 1) * 30 + (this.lunarDay - 1) + step;
+    const wrapped = ((totalDays % 360) + 360) % 360;
+    this.lunarMonth = Math.floor(wrapped / 30) + 1;
+    this.lunarDay = (wrapped % 30) + 1;
+    this.season = getSeasonForLunarMonth(this.lunarMonth);
+    this.festival = getFestivalForLunarDate(this.lunarDay, this.lunarMonth);
+    this.bus.emit('calendar:changed', this.getCalendarWeatherState());
+    this.emitStateChanged();
+  }
+
+  setMusicStyle(style: RegionalMusicStyle): void {
+    if (this.musicStyle === style) return;
+    this.musicStyle = style;
+    this.bus.emit('music:style_changed', { style });
+    this.emitStateChanged();
+  }
+
+  openActivity(activity: ActivityModalKind): void {
+    const prevModal = this.activeModal;
+    const prevActivity = this.activeActivity;
+    this.activeActivity = activity;
+    this.activeModal = 'activity';
+    if (prevModal !== 'activity') {
+      if (prevModal === 'dialogue' && this.activeDialogue !== null) {
+        const prevNpc = this.activeDialogue.npcId;
+        this.activeDialogue = null;
+        this.bus.emit('dialogue:close', { npcId: prevNpc });
+      }
+      this.bus.emit('modal:changed', { modal: 'activity', previous: prevModal });
+    }
+    if (prevActivity !== activity) {
+      this.bus.emit('activity:changed', { activity, previous: prevActivity });
+    }
+    this.emitStateChanged();
+  }
+
+  closeActivity(): void {
+    const prevActivity = this.activeActivity;
+    const prevModal = this.activeModal;
+    this.activeActivity = null;
+    if (this.activeModal === 'activity') {
+      this.activeModal = 'none';
+      this.bus.emit('modal:changed', { modal: 'none', previous: prevModal });
+    }
+    if (prevActivity !== null) {
+      this.bus.emit('activity:changed', { activity: null, previous: prevActivity });
+    }
+    this.emitStateChanged();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Core World Discovery, Collectibles, Rituals & Quests
+  // ---------------------------------------------------------------------------
 
   discoverLandmark(landmarkId: LandmarkId): boolean {
     if (!ALL_LANDMARK_IDS.includes(landmarkId)) return false;
@@ -323,7 +877,7 @@ export class GameStateStore {
     this.bus.emit('audio:cue', { cue: 'wish_chime', position: { ...position } });
     this.showToast({
       titleVi: 'Gửi lời nguyện bên Thác Bạc',
-      messageVi: 'Hơi nước mát lành mang điều ước bay khắp thung lũng.',
+      messageVi: 'Hơi nước mát lành mang điều ước bay khắp non sông.',
       kind: 'info',
       durationMs: 3600,
     });
@@ -346,9 +900,11 @@ export class GameStateStore {
     this.seatsRestedCount += 1;
     const wasSitting = this.isSitting;
     this.isSitting = true;
+    this.stamina = Math.min(100, this.stamina + 25);
     if (!wasSitting) {
       this.bus.emit('player:sitting_changed', { isSitting: true, seatId });
     }
+    this.bus.emit('player:stamina_changed', { stamina: this.stamina });
     this.bus.emit('audio:cue', { cue: 'seat_rest' });
     this.emitStateChanged();
     return this.seatsRestedCount;
@@ -361,7 +917,7 @@ export class GameStateStore {
     this.bus.emit('audio:cue', { cue: 'beacon_ignite', position: { ...position } });
     this.showToast({
       titleVi: 'Đài Vọng Cổ rực sáng!',
-      messageVi: 'Ánh lửa thiêng soi rọi khắp thung lũng cố hương.',
+      messageVi: 'Ánh lửa thiêng soi rọi khắp dải đất Thiên Lý Việt Nam.',
       kind: 'discovery',
       durationMs: 4500,
     });
@@ -526,6 +1082,11 @@ export class GameStateStore {
       this.activeDialogue = null;
       this.bus.emit('dialogue:close', { npcId: prevNpc });
     }
+    if (modal !== 'activity' && this.activeActivity !== null) {
+      const prevActivity = this.activeActivity;
+      this.activeActivity = null;
+      this.bus.emit('activity:changed', { activity: null, previous: prevActivity });
+    }
     this.bus.emit('modal:changed', { modal, previous });
     this.emitStateChanged();
   }
@@ -537,6 +1098,11 @@ export class GameStateStore {
       choices: view.choices.map((c) => ({ ...c })),
     };
     this.activeModal = 'dialogue';
+    if (this.activeActivity !== null) {
+      const prevAct = this.activeActivity;
+      this.activeActivity = null;
+      this.bus.emit('activity:changed', { activity: null, previous: prevAct });
+    }
     if (previous !== 'dialogue') {
       this.bus.emit('modal:changed', { modal: 'dialogue', previous });
     }
@@ -596,9 +1162,14 @@ export class GameStateStore {
   advanceTime(deltaHours: number): void {
     if (this.time.paused || !Number.isFinite(deltaHours) || deltaHours === 0) return;
     const prevPhase = this.time.phase;
-    const normalized = normalizeHour(this.time.hour + deltaHours);
+    const rawNext = this.time.hour + deltaHours;
+    const wrappedDays = Math.floor(rawNext / 24);
+    const normalized = normalizeHour(rawNext);
     const phase = getTimePhase(normalized);
     this.time = { ...this.time, hour: normalized, phase };
+    if (wrappedDays > 0) {
+      this.advanceLunarDay(wrappedDays);
+    }
     if (phase !== prevPhase) {
       this.bus.emit('time:changed', { ...this.time });
       this.emitStateChanged();
@@ -620,7 +1191,12 @@ export class GameStateStore {
       hour: newHour,
       phase: getTimePhase(newHour),
     };
+    this.stamina = 100;
+    if (newHour < previousHour) {
+      this.advanceLunarDay(1);
+    }
     this.bus.emit('time:changed', { ...this.time });
+    this.bus.emit('player:stamina_changed', { stamina: this.stamina });
     this.bus.emit('player:rested', { previousHour, newHour, benchId });
     this.bus.emit('audio:cue', { cue: 'rest_chime' });
     this.emitStateChanged();
@@ -689,9 +1265,9 @@ export class GameStateStore {
     });
   }
 
-  toSaveData(): SaveDataV2 {
+  toSaveData(): SaveDataV3 {
     return {
-      version: 2,
+      version: 3,
       savedAt: new Date().toISOString(),
       playerPos: { ...this.playerPos },
       playerYaw: this.playerYaw,
@@ -713,10 +1289,34 @@ export class GameStateStore {
       wishesMadeCount: this.wishesMadeCount,
       poemsReadCount: this.poemsReadCount,
       seatsRestedCount: this.seatsRestedCount,
+      coins: this.coins,
+      stamina: this.stamina,
+      vehicleMode: this.vehicleMode,
+      unlockedVehicles: Array.from(this.unlockedVehicles),
+      ownedGear: Array.from(this.ownedGear),
+      inventoryGoods: { ...this.inventoryGoods },
+      inventoryDishes: { ...this.inventoryDishes },
+      sketchedLandmarks: Array.from(this.sketchedLandmarks),
+      collectedCaDaoIds: Array.from(this.collectedCaDaoIds),
+      lastFortuneSlipId: this.lastFortuneSlipId,
+      lastFortuneDay: this.lastFortuneDay,
+      lunarDay: this.lunarDay,
+      lunarMonth: this.lunarMonth,
+      season: this.season,
+      weather: this.weather,
+      festival: this.festival,
+      weatherAutoCycle: this.weatherAutoCycle,
+      musicStyle: this.musicStyle,
+      wishesLaunched: this.wishesLaunched.map((w) => ({ ...w })),
+      minigamesPlayedCount: this.minigamesPlayedCount,
+      mealsCookedCount: this.mealsCookedCount,
+      tradesCompletedCount: this.tradesCompletedCount,
+      dishesSharedCount: this.dishesSharedCount,
+      relicsFoundCount: this.relicsFoundCount,
     };
   }
 
-  applySaveData(data: SaveDataV2): void {
+  applySaveData(data: SaveDataV3): void {
     this.playerPos = { ...data.playerPos };
     this.playerYaw = data.playerYaw;
     const h = normalizeHour(data.hour);
@@ -755,16 +1355,55 @@ export class GameStateStore {
     this.npcChatsWitnessed = data.npcChatsWitnessed;
     this.cameraMode = data.cameraMode ?? 'third_person';
     this.isSitting = false;
+    this.isSwimming = false;
+    this.isSheltered = false;
     this.incenseLitCount = data.incenseLitCount ?? 0;
     this.drumsPlayedCount = data.drumsPlayedCount ?? 0;
     this.wishesMadeCount = data.wishesMadeCount ?? 0;
     this.poemsReadCount = data.poemsReadCount ?? 0;
     this.seatsRestedCount = data.seatsRestedCount ?? 0;
+
+    // Expansion 3.0 restore
+    this.coins = data.coins ?? STARTER_COINS;
+    this.stamina = data.stamina ?? STARTER_STAMINA;
+    const unlocked =
+      data.unlockedVehicles && data.unlockedVehicles.length > 0
+        ? data.unlockedVehicles
+        : [...STARTER_UNLOCKED_VEHICLES];
+    this.unlockedVehicles = new Set<VehicleMode>(['foot', ...unlocked]);
+    this.vehicleMode = this.unlockedVehicles.has(data.vehicleMode)
+      ? data.vehicleMode
+      : 'foot';
+    this.ownedGear = new Set<GearId>(data.ownedGear ?? []);
+    this.inventoryGoods = { ...(data.inventoryGoods ?? {}) };
+    this.inventoryDishes = { ...(data.inventoryDishes ?? {}) };
+    this.sketchedLandmarks = new Set<LandmarkId>(data.sketchedLandmarks ?? []);
+    this.collectedCaDaoIds = new Set<string>(data.collectedCaDaoIds ?? []);
+    this.lastFortuneSlipId = data.lastFortuneSlipId ?? null;
+    this.lastFortuneDay = data.lastFortuneDay ?? null;
+    this.lunarDay = data.lunarDay ?? 1;
+    this.lunarMonth = data.lunarMonth ?? 1;
+    this.season = data.season ?? getSeasonForLunarMonth(this.lunarMonth);
+    this.weather = data.weather ?? 'sunny';
+    this.festival = data.festival ?? 'none';
+    this.weatherAutoCycle = data.weatherAutoCycle ?? true;
+    this.rainIntensity = getDefaultRainIntensity(this.weather);
+    this.musicStyle = data.musicStyle ?? 'auto';
+    this.wishesLaunched = (data.wishesLaunched ?? []).map((w) => ({ ...w }));
+    this.minigamesPlayedCount = data.minigamesPlayedCount ?? 0;
+    this.mealsCookedCount = data.mealsCookedCount ?? 0;
+    this.tradesCompletedCount = data.tradesCompletedCount ?? 0;
+    this.dishesSharedCount = data.dishesSharedCount ?? 0;
+    this.relicsFoundCount = data.relicsFoundCount ?? 0;
+
     this.activeDialogue = null;
+    this.activeActivity = null;
     this.activeModal = 'none';
 
     this.bus.emit('audio:settings_changed', { settings: { ...this.audio } });
+    this.bus.emit('music:style_changed', { style: this.musicStyle });
     this.bus.emit('time:changed', { ...this.time });
+    this.bus.emit('calendar:changed', this.getCalendarWeatherState());
     this.bus.emit('camera:mode_changed', { mode: this.cameraMode });
     this.emitStateChanged();
   }
@@ -799,6 +1438,7 @@ export class GameStateStore {
     }
     this.dialogueVars = {};
     this.activeModal = 'none';
+    this.activeActivity = null;
     this.activeDialogue = null;
     this.nearestInteractable = null;
     this.photosTaken = 0;
@@ -807,13 +1447,44 @@ export class GameStateStore {
     this.lanternsReleasedCount = 0;
     this.cameraMode = 'third_person';
     this.isSitting = false;
+    this.isSwimming = false;
+    this.isSheltered = false;
     this.incenseLitCount = 0;
     this.drumsPlayedCount = 0;
     this.wishesMadeCount = 0;
     this.poemsReadCount = 0;
     this.seatsRestedCount = 0;
 
+    // Reset Expansion 3.0 fields
+    this.coins = STARTER_COINS;
+    this.stamina = STARTER_STAMINA;
+    this.vehicleMode = 'foot';
+    this.unlockedVehicles = new Set<VehicleMode>(STARTER_UNLOCKED_VEHICLES);
+    this.ownedGear.clear();
+    this.inventoryGoods = {};
+    this.inventoryDishes = {};
+    this.sketchedLandmarks.clear();
+    this.collectedCaDaoIds.clear();
+    this.lastFortuneSlipId = null;
+    this.lastFortuneDay = null;
+    this.lunarDay = 1;
+    this.lunarMonth = 1;
+    this.season = 'spring';
+    this.weather = 'sunny';
+    this.festival = 'none';
+    this.weatherAutoCycle = true;
+    this.rainIntensity = 0;
+    this.musicStyle = 'auto';
+    this.wishesLaunched = [];
+    this.minigamesPlayedCount = 0;
+    this.mealsCookedCount = 0;
+    this.tradesCompletedCount = 0;
+    this.dishesSharedCount = 0;
+    this.relicsFoundCount = 0;
+
     this.bus.emit('time:changed', { ...this.time });
+    this.bus.emit('calendar:changed', this.getCalendarWeatherState());
+    this.bus.emit('music:style_changed', { style: this.musicStyle });
     this.bus.emit('camera:mode_changed', { mode: this.cameraMode });
     this.emitStateChanged();
   }

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { CameraViewMode, Vec3 } from '../types';
+import type { CameraViewMode, Vec3, VehicleMode } from '../types';
 import type { CollisionWorld } from '../world/CollisionWorld';
 import { getInteriorAt, getWalkableHeight } from '../world/TerrainHeight';
 
@@ -10,9 +10,9 @@ const FP_MAX_PITCH = (70 * Math.PI) / 180;
 const FP_SWITCH_THRESHOLD = 3.8;
 const FP_EXIT_DISTANCE = 5.5;
 const NORMAL_MIN_DIST = 3.8;
-const NORMAL_MAX_DIST = 18.0;
+const NORMAL_MAX_DIST = 20.0;
 const PHOTO_MIN_DIST = 3.2;
-const PHOTO_MAX_DIST = 26.0;
+const PHOTO_MAX_DIST = 28.0;
 const KEY_ORBIT_SPEED = 1.45;
 const DRAG_SENSITIVITY_X = 0.0062;
 const DRAG_SENSITIVITY_Y = 0.0048;
@@ -24,6 +24,7 @@ const CAMERA_GROUND_CLEARANCE = 0.9;
 const INTERIOR_CEILING_MARGIN = 0.35;
 const IGNORE_RAYCAST_TAGS: ReadonlySet<string> = new Set([
   'low_prop',
+  'low_parapet',
   'small_prop',
   'tiny_prop',
   'flower',
@@ -33,6 +34,20 @@ const IGNORE_RAYCAST_TAGS: ReadonlySet<string> = new Set([
   'mat',
   'npc',
 ]);
+
+interface VehicleCameraFraming {
+  tpDistance: number;
+  tpFocusY: number;
+  fpEyeY: number;
+}
+
+const VEHICLE_CAMERA_FRAMING: Record<VehicleMode, VehicleCameraFraming> = {
+  foot: { tpDistance: 9.8, tpFocusY: 1.65, fpEyeY: 1.56 },
+  horse: { tpDistance: 10.8, tpFocusY: 2.25, fpEyeY: 2.35 },
+  ox_cart: { tpDistance: 12.2, tpFocusY: 2.15, fpEyeY: 2.15 },
+  sampan: { tpDistance: 11.0, tpFocusY: 1.5, fpEyeY: 1.45 },
+  sailboat: { tpDistance: 14.5, tpFocusY: 2.35, fpEyeY: 2.3 },
+};
 
 function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -49,7 +64,7 @@ export class CameraRig {
   private readonly camera: THREE.PerspectiveCamera;
   private readonly domElement: HTMLElement;
 
-  private yaw = 0.35; // Scenic opening angle around Làng An Yên
+  private yaw = 0.35;
   private targetYaw = 0.35;
   private pitch = 0.28;
   private targetPitch = 0.28;
@@ -59,6 +74,9 @@ export class CameraRig {
   private targetDistance = 9.8;
 
   private viewMode: CameraViewMode = 'third_person';
+  private vehicleMode: VehicleMode = 'foot';
+  private currentTpFocusY = VEHICLE_CAMERA_FRAMING.foot.tpFocusY;
+  private currentFpEyeY = VEHICLE_CAMERA_FRAMING.foot.fpEyeY;
   private collisionWorld: CollisionWorld | null = null;
   private onViewModeChange: ((mode: CameraViewMode) => void) | null = null;
 
@@ -133,21 +151,34 @@ export class CameraRig {
     return this.viewMode;
   }
 
+  getVehicleMode(): VehicleMode {
+    return this.vehicleMode;
+  }
+
+  setVehicleMode(mode: VehicleMode): void {
+    if (this.vehicleMode === mode) return;
+    this.vehicleMode = mode;
+    const framing = VEHICLE_CAMERA_FRAMING[mode];
+    if (!this.titleMode && !this.photoMode && this.viewMode === 'third_person') {
+      this.targetDistance = Math.max(NORMAL_MIN_DIST, Math.min(NORMAL_MAX_DIST, framing.tpDistance));
+    }
+  }
+
   setViewMode(mode: CameraViewMode): void {
     if (this.viewMode === mode) return;
     this.viewMode = mode;
 
     if (mode === 'first_person') {
-      // Smoothly transition vertical look near horizon
       const mapped = Math.max(FP_MIN_PITCH, Math.min(FP_MAX_PITCH, -this.pitch * 0.2));
       this.targetFpPitch = mapped;
       this.fpPitch = mapped;
       this.bobBlend = 0;
       this.hasLastTargetPos = false;
     } else {
-      // Return cleanly to comfortable third-person follow distance
-      this.targetDistance = FP_EXIT_DISTANCE;
-      this.distance = Math.max(FP_EXIT_DISTANCE, this.distance);
+      const framing = VEHICLE_CAMERA_FRAMING[this.vehicleMode];
+      const exitDist = Math.max(FP_EXIT_DISTANCE, framing.tpDistance * 0.72);
+      this.targetDistance = exitDist;
+      this.distance = Math.max(exitDist, this.distance);
       this.targetPitch = Math.max(MIN_PITCH, Math.min(MAX_PITCH, 0.26));
     }
 
@@ -219,7 +250,7 @@ export class CameraRig {
       this.targetDistance = 13.8;
     } else {
       this.targetPitch = 0.29;
-      this.targetDistance = 9.8;
+      this.targetDistance = VEHICLE_CAMERA_FRAMING[this.vehicleMode].tpDistance;
     }
   }
 
@@ -241,20 +272,22 @@ export class CameraRig {
   }
 
   snapBehind(target: Vec3, yaw: number): void {
-    // Player mesh faces (+sin(yaw), +cos(yaw)); camera look forward is (-sin(camYaw), -cos(camYaw))
+    const framing = VEHICLE_CAMERA_FRAMING[this.vehicleMode];
     this.yaw = yaw + Math.PI;
     this.targetYaw = this.yaw;
     this.pitch = this.titleMode ? 0.25 : 0.29;
     this.targetPitch = this.pitch;
     this.fpPitch = 0;
     this.targetFpPitch = 0;
-    this.distance = this.titleMode ? 13.8 : 9.8;
+    this.distance = this.titleMode ? 13.8 : framing.tpDistance;
     this.targetDistance = this.distance;
+    this.currentTpFocusY = framing.tpFocusY;
+    this.currentFpEyeY = framing.fpEyeY;
     this.lastTargetPos.set(target.x, target.y, target.z);
     this.hasLastTargetPos = true;
 
     if (!this.titleMode && this.viewMode === 'first_person') {
-      const eyeY = target.y + 1.56;
+      const eyeY = target.y + framing.fpEyeY;
       this.smoothedTarget.set(target.x, eyeY, target.z);
       this.smoothedCamPos.set(target.x, eyeY, target.z);
       const dirX = -Math.sin(this.yaw);
@@ -266,7 +299,7 @@ export class CameraRig {
       return;
     }
 
-    const focusY = target.y + 1.65;
+    const focusY = target.y + framing.tpFocusY;
     this.smoothedTarget.set(target.x, focusY, target.z);
 
     const cosP = Math.cos(this.pitch);
@@ -318,14 +351,16 @@ export class CameraRig {
 
   update(dt: number, elapsedSec: number, target: Vec3, isResting: boolean): void {
     const clampedDt = Math.min(Math.max(dt, 0), 0.05);
+    const framing = VEHICLE_CAMERA_FRAMING[this.vehicleMode];
+    const framingAlpha = 1 - Math.exp(-7.5 * clampedDt);
+    this.currentTpFocusY += (framing.tpFocusY - this.currentTpFocusY) * framingAlpha;
+    this.currentFpEyeY += (framing.fpEyeY - this.currentFpEyeY) * framingAlpha;
 
     if (this.titleMode) {
-      // Serene scenic postcard orbit around traveler & Làng An Yên
       this.targetYaw = 0.28 + Math.sin(elapsedSec * 0.14) * 0.58 + elapsedSec * 0.055;
       this.targetPitch = 0.24 + Math.sin(elapsedSec * 0.2) * 0.035;
       this.targetDistance = 13.8;
     } else if (this.inputEnabled) {
-      // Keyboard look/orbit Q / Z for laptop trackpad & keyboard-only comfort
       const orbitScale = this.photoMode ? 0.72 : 1.0;
       if (this.keys.has('KeyQ')) {
         this.targetYaw += KEY_ORBIT_SPEED * orbitScale * clampedDt;
@@ -333,7 +368,6 @@ export class CameraRig {
       if (this.keys.has('KeyZ')) {
         this.targetYaw -= KEY_ORBIT_SPEED * orbitScale * clampedDt;
       }
-      // Subtle peaceful drift when resting in third-person without manual drag
       if (
         this.viewMode === 'third_person' &&
         isResting &&
@@ -345,19 +379,16 @@ export class CameraRig {
       }
     }
 
-    // First-person eye-level mode (skip during scenic title orbit)
     if (!this.titleMode && this.viewMode === 'first_person') {
       this.updateFirstPerson(clampedDt, target, isResting);
       return;
     }
 
-    // Clamp distance & pitch for third-person mode
     const minD = this.photoMode ? PHOTO_MIN_DIST : NORMAL_MIN_DIST;
     const maxD = this.photoMode ? PHOTO_MAX_DIST : NORMAL_MAX_DIST;
     this.targetDistance = Math.max(minD, Math.min(maxD, this.targetDistance));
     this.targetPitch = Math.max(MIN_PITCH, Math.min(MAX_PITCH, this.targetPitch));
 
-    // Smooth exponential damping
     const rotDamp = this.photoMode ? 7.5 : 10.5;
     const alphaRot = 1 - Math.exp(-rotDamp * clampedDt);
     const alphaDist = 1 - Math.exp(-8.5 * clampedDt);
@@ -367,11 +398,13 @@ export class CameraRig {
     this.pitch += (this.targetPitch - this.pitch) * alphaRot;
     this.distance += (this.targetDistance - this.distance) * alphaDist;
 
-    // Gentle vertical composition & slight forward look offset on title screen
-    const targetYOffset = this.titleMode ? 2.15 : isResting ? 1.2 : 1.65;
+    const targetYOffset = this.titleMode
+      ? 2.15
+      : isResting && this.vehicleMode === 'foot'
+        ? 1.2
+        : this.currentTpFocusY;
     const desiredTarget = new THREE.Vector3(target.x, target.y + targetYOffset, target.z);
     if (this.titleMode) {
-      // Frame the village square nicely behind the traveler
       desiredTarget.z -= 2.2;
     }
 
@@ -381,7 +414,6 @@ export class CameraRig {
       this.smoothedTarget.lerp(desiredTarget, alphaTarget);
     }
 
-    // Compute desired camera position on spring arm
     const cosP = Math.cos(this.pitch);
     const sinY = Math.sin(this.yaw);
     const cosY = Math.cos(this.yaw);
@@ -389,7 +421,6 @@ export class CameraRig {
     let camX = this.smoothedTarget.x + sinY * cosP * desiredDist;
     let camZ = this.smoothedTarget.z + cosY * cosP * desiredDist;
 
-    // Wall Collision Sweep: pull camera gracefully inward along the spring arm
     let hitWall = false;
     if (this.collisionWorld && !this.titleMode) {
       const hit = this.collisionWorld.raycastSegment(
@@ -409,7 +440,6 @@ export class CameraRig {
 
     let camY = this.smoothedTarget.y + Math.sin(this.pitch) * desiredDist;
 
-    // Enforce terrain/bridge/wharf/interior floor clearance & interior ceiling cap
     const midGround =
       getWalkableHeight(
         (this.smoothedTarget.x + camX) * 0.5,
@@ -432,7 +462,6 @@ export class CameraRig {
       const dampPos = this.titleMode ? 4.5 : hitWall ? 22.0 : 12.0;
       const alphaPos = 1 - Math.exp(-dampPos * clampedDt);
       this.smoothedCamPos.lerp(desiredPos, alphaPos);
-      // Re-clamp final smoothed Y so fast drops never clip below ground or above ceiling
       this.smoothedCamPos.y = this.clampCameraY(
         this.smoothedCamPos.x,
         this.smoothedCamPos.z,
@@ -456,7 +485,6 @@ export class CameraRig {
     this.yaw += (this.targetYaw - this.yaw) * alphaRot;
     this.fpPitch += (this.targetFpPitch - this.fpPitch) * alphaRot;
 
-    // Derive horizontal movement speed & groundedness for subtle relaxing head-bob
     let horizSpeed = 0;
     if (this.hasLastTargetPos && clampedDt > 1e-4) {
       const dx = target.x - this.lastTargetPos.x;
@@ -468,21 +496,24 @@ export class CameraRig {
 
     const groundY = getWalkableHeight(target.x, target.z);
     const grounded = target.y <= groundY + 0.14;
-    const shouldBob = !isResting && grounded && horizSpeed > 0.45;
+    const isBoat = this.vehicleMode === 'sampan' || this.vehicleMode === 'sailboat';
+    const shouldBob = !isResting && (grounded || isBoat) && horizSpeed > 0.45;
     const targetBob = shouldBob ? Math.min(1, horizSpeed / 5.4) : 0;
     this.bobBlend += (targetBob - this.bobBlend) * (1 - Math.exp(-9.0 * clampedDt));
 
     if (this.bobBlend > 0.005) {
-      const freq = horizSpeed > 7.2 ? 10.2 : 7.0;
+      const freq = this.vehicleMode === 'horse' ? 11.4 : isBoat ? 2.6 : horizSpeed > 7.2 ? 10.2 : 7.0;
       this.bobPhase += clampedDt * freq;
     }
 
-    const bobY = Math.sin(this.bobPhase * 2) * 0.035 * this.bobBlend;
-    const sway = Math.cos(this.bobPhase) * 0.016 * this.bobBlend;
+    const bobScale = isBoat ? 0.55 : this.vehicleMode === 'horse' ? 1.15 : 1.0;
+    const bobY = Math.sin(this.bobPhase * 2) * 0.035 * bobScale * this.bobBlend;
+    const sway = Math.cos(this.bobPhase) * 0.016 * bobScale * this.bobBlend;
 
     const rightX = Math.cos(this.yaw);
     const rightZ = -Math.sin(this.yaw);
-    const eyeBaseY = target.y + (isResting ? 1.05 : 1.56);
+    const eyeBaseY =
+      target.y + (isResting && this.vehicleMode === 'foot' ? 1.05 : this.currentFpEyeY);
 
     const camX = target.x + rightX * sway;
     const camZ = target.z + rightZ * sway;
@@ -554,7 +585,6 @@ export class CameraRig {
     const sensScale = this.photoMode ? 0.72 : 1.0;
     this.targetYaw -= dx * DRAG_SENSITIVITY_X * sensScale;
     if (this.viewMode === 'first_person') {
-      // Natural mouse-look: drag up -> look up (+fpPitch), drag down -> look down (-fpPitch)
       this.targetFpPitch -= dy * DRAG_SENSITIVITY_Y * sensScale;
       this.targetFpPitch = Math.max(FP_MIN_PITCH, Math.min(FP_MAX_PITCH, this.targetFpPitch));
     } else {

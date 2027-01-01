@@ -9,33 +9,70 @@ export interface Vec2 {
   y: number;
 }
 
+export type RegionZone = 'north' | 'central' | 'south' | 'mountain';
+
 export type LandmarkId =
+  // Miền Bắc (12)
   | 'lang_an_yen'
+  | 'dinh_lang_co'
   | 'cau_da_reu'
   | 'ben_do_chieu'
+  | 'cho_phien'
   | 'doi_lua_vang'
   | 'rung_truc_suong'
+  | 'mieu_co_suong_mu'
+  | 'thac_bac'
   | 'chua_co_dinh_may'
   | 'dai_vong_co'
-  | 'cho_phien'
-  | 'thac_bac'
-  | 'vuon_dao';
+  | 'lang_gom_bat_trang'
+  // Miền Trung (8)
+  | 'vuon_dao'
+  | 'nha_ruong_co'
+  | 'song_huong_ben_thuyen'
+  | 'chua_cau_hoi_an'
+  | 'thuong_cang_hoi_an'
+  | 'quan_tro_dem_mua'
+  | 'deo_may_hai_van'
+  | 'thap_co_cham_pa'
+  // Miền Nam & Duyên Hải (4)
+  | 'cho_noi_mien_tay'
+  | 'lang_nha_la'
+  | 'tram_dich_nam_bo'
+  | 'vinh_bien_ngoc';
 
 export const ALL_LANDMARK_IDS: readonly LandmarkId[] = [
+  // Miền Bắc (12)
   'lang_an_yen',
+  'dinh_lang_co',
   'cau_da_reu',
   'ben_do_chieu',
+  'cho_phien',
   'doi_lua_vang',
   'rung_truc_suong',
+  'mieu_co_suong_mu',
+  'thac_bac',
   'chua_co_dinh_may',
   'dai_vong_co',
-  'cho_phien',
-  'thac_bac',
+  'lang_gom_bat_trang',
+  // Miền Trung (8)
   'vuon_dao',
+  'nha_ruong_co',
+  'song_huong_ben_thuyen',
+  'chua_cau_hoi_an',
+  'thuong_cang_hoi_an',
+  'quan_tro_dem_mua',
+  'deo_may_hai_van',
+  'thap_co_cham_pa',
+  // Miền Nam & Duyên Hải (4)
+  'cho_noi_mien_tay',
+  'lang_nha_la',
+  'tram_dich_nam_bo',
+  'vinh_bien_ngoc',
 ] as const;
 
 export interface LandmarkDef {
   id: LandmarkId;
+  region: RegionZone;
   nameVi: string;
   subtitleVi: string;
   descriptionVi: string;
@@ -55,7 +92,11 @@ export type StoryNpcId =
   | 'tieu_su'
   | 'minh_khoi'
   | 'co_dao'
-  | 'cu_do';
+  | 'cu_do'
+  | 'ong_dia'
+  | 'ba_chu_tro'
+  | 'thuong_nhan_ha'
+  | 'tram_truong';
 
 export const STORY_NPC_IDS: readonly StoryNpcId[] = [
   'bac_nam',
@@ -68,9 +109,13 @@ export const STORY_NPC_IDS: readonly StoryNpcId[] = [
   'minh_khoi',
   'co_dao',
   'cu_do',
+  'ong_dia',
+  'ba_chu_tro',
+  'thuong_nhan_ha',
+  'tram_truong',
 ] as const;
 
-/** Flexible string identifier supporting 10 named story NPCs plus ambient regional villagers. */
+/** Flexible string identifier supporting 14 named story NPCs plus ambient regional villagers. */
 export type NpcId = string;
 
 export const ALL_NPC_IDS: readonly StoryNpcId[] = STORY_NPC_IDS;
@@ -92,7 +137,12 @@ export type NpcRole =
   | 'fisher'
   | 'pilgrim'
   | 'musician'
-  | 'artisan';
+  | 'artisan'
+  | 'innkeeper'
+  | 'spirit'
+  | 'courier'
+  | 'potter'
+  | 'trader';
 
 export type NpcBehaviorState =
   | 'idle'
@@ -119,6 +169,8 @@ export interface NpcDef {
   regionIndex?: number;
   isStoryNpc?: boolean;
   patrolRadius?: number;
+  isTraveler?: boolean;
+  travelRoute?: LandmarkId[];
 }
 
 export interface NpcRuntimeSnapshot {
@@ -162,7 +214,11 @@ export type QuestId =
   | 'q_herbs'
   | 'q_conquer'
   | 'q_market'
-  | 'q_blossom';
+  | 'q_blossom'
+  | 'q_courier_letter'
+  | 'q_mieu_co'
+  | 'q_cho_noi'
+  | 'q_tho_co_cham';
 
 export const ALL_QUEST_IDS: readonly QuestId[] = [
   'q_tea',
@@ -173,6 +229,10 @@ export const ALL_QUEST_IDS: readonly QuestId[] = [
   'q_conquer',
   'q_market',
   'q_blossom',
+  'q_courier_letter',
+  'q_mieu_co',
+  'q_cho_noi',
+  'q_tho_co_cham',
 ] as const;
 
 export type QuestStatus = 'available' | 'active' | 'ready' | 'completed';
@@ -222,7 +282,13 @@ export interface QuestGuideMarker {
     | 'drum'
     | 'poem_stele'
     | 'incense'
-    | 'wishing_stone';
+    | 'wishing_stone'
+    | 'relic'
+    | 'spirit_shrine'
+    | 'trade'
+    | 'cook'
+    | 'dock'
+    | 'fortune';
   position: Vec3;
   isTurnIn?: boolean;
   color?: string;
@@ -230,12 +296,165 @@ export interface QuestGuideMarker {
 
 export type CameraViewMode = 'third_person' | 'first_person';
 
+// ---------------------------------------------------------------------------
+// Expansion 3.0: Thiên Lý Việt Nam domain types
+// ---------------------------------------------------------------------------
+
+export type VehicleMode = 'foot' | 'horse' | 'ox_cart' | 'sampan' | 'sailboat';
+
+export const ALL_VEHICLE_MODES: readonly VehicleMode[] = [
+  'foot',
+  'horse',
+  'ox_cart',
+  'sampan',
+  'sailboat',
+] as const;
+
+export type SeasonId = 'spring' | 'summer' | 'autumn' | 'winter';
+
+export const ALL_SEASON_IDS: readonly SeasonId[] = [
+  'spring',
+  'summer',
+  'autumn',
+  'winter',
+] as const;
+
+export type WeatherKind = 'sunny' | 'rain' | 'flood' | 'harvest';
+
+export const ALL_WEATHER_KINDS: readonly WeatherKind[] = [
+  'sunny',
+  'rain',
+  'flood',
+  'harvest',
+] as const;
+
+export type FestivalKind = 'none' | 'tet' | 'ram_thang_bay';
+
+export const ALL_FESTIVAL_KINDS: readonly FestivalKind[] = [
+  'none',
+  'tet',
+  'ram_thang_bay',
+] as const;
+
+export type RegionalMusicStyle =
+  | 'auto'
+  | 'dan_tranh_bac'
+  | 'sao_truc_nui'
+  | 'dan_nguyet_hue'
+  | 'don_ca_nam';
+
+export const ALL_MUSIC_STYLES: readonly RegionalMusicStyle[] = [
+  'auto',
+  'dan_tranh_bac',
+  'sao_truc_nui',
+  'dan_nguyet_hue',
+  'don_ca_nam',
+] as const;
+
+export type TradeGoodId =
+  | 'gom_bat_trang'
+  | 'lua_van_phuc'
+  | 'tra_thai_nguyen'
+  | 'tram_huong'
+  | 'nuoc_mam'
+  | 'duong_phen'
+  | 'vai_thieu'
+  | 'thao_duoc_quy';
+
+export const ALL_TRADE_GOOD_IDS: readonly TradeGoodId[] = [
+  'gom_bat_trang',
+  'lua_van_phuc',
+  'tra_thai_nguyen',
+  'tram_huong',
+  'nuoc_mam',
+  'duong_phen',
+  'vai_thieu',
+  'thao_duoc_quy',
+] as const;
+
+export type RecipeId =
+  | 'com_nam'
+  | 'com_lam'
+  | 'ca_kho_to'
+  | 'che_hat_sen'
+  | 'nuoc_voi';
+
+export const ALL_RECIPE_IDS: readonly RecipeId[] = [
+  'com_nam',
+  'com_lam',
+  'ca_kho_to',
+  'che_hat_sen',
+  'nuoc_voi',
+] as const;
+
+export type GearId = 'ao_toi' | 'den_long_lon' | 'ong_tre' | 'the_bai';
+
+export const ALL_GEAR_IDS: readonly GearId[] = [
+  'ao_toi',
+  'den_long_lon',
+  'ong_tre',
+  'the_bai',
+] as const;
+
+export type ActivityModalKind =
+  | 'trade'
+  | 'cook'
+  | 'fortune'
+  | 'dice'
+  | 'swing'
+  | 'lantern_wish';
+
+export interface CalendarWeatherState {
+  lunarDay: number;
+  lunarMonth: number;
+  season: SeasonId;
+  weather: WeatherKind;
+  festival: FestivalKind;
+  isMarketDay: boolean;
+  floodActive: boolean;
+  autoCycle: boolean;
+  rainIntensity: number;
+}
+
+export interface FortuneSlip {
+  id: string;
+  number: number;
+  titleVi: string;
+  tier: 'dai_cat' | 'thuong_cat' | 'binh_an' | 'tieu_hung';
+  verseVi: string;
+  meaningVi: string;
+  coinDelta: number;
+  luckBonus: number;
+}
+
+export interface SketchEntry {
+  landmarkId: LandmarkId;
+  titleVi: string;
+  sketchedAt: number;
+  poemVi: string;
+}
+
+export interface CaDaoEntry {
+  id: string;
+  region: RegionZone;
+  titleVi: string;
+  linesVi: string;
+}
+
+export interface LanternWishEntry {
+  text: string;
+  createdAt: number;
+}
+
 export type DialogueAction =
   | { type: 'start_quest'; questId: QuestId }
   | { type: 'complete_quest'; questId: QuestId }
   | { type: 'set_var'; key: string; value: string | number | boolean }
   | { type: 'release_lantern' }
   | { type: 'rest_time'; targetHour: number }
+  | { type: 'open_activity'; activity: ActivityModalKind }
+  | { type: 'give_coins'; amount: number }
+  | { type: 'unlock_vehicle'; mode: VehicleMode }
   | { type: 'none' };
 
 export interface DialogueChoice {
@@ -294,7 +513,18 @@ export type InteractableKind =
   | 'drum'
   | 'wishing_stone'
   | 'poem_stele'
-  | 'well';
+  | 'well'
+  | 'cook'
+  | 'trade'
+  | 'fortune'
+  | 'minigame_dice'
+  | 'minigame_swing'
+  | 'minigame_lantern'
+  | 'sketch'
+  | 'dock'
+  | 'relic'
+  | 'tea_table'
+  | 'spirit_shrine';
 
 export interface InteractableTarget {
   id: string;
@@ -348,7 +578,18 @@ export type AudioCueName =
   | 'water_splash'
   | 'wish_chime'
   | 'incense_chime'
-  | 'seat_rest';
+  | 'seat_rest'
+  | 'horse_hoof'
+  | 'oar_splash'
+  | 'sail_wind'
+  | 'rain_step'
+  | 'coin_clink'
+  | 'cook_sizzle'
+  | 'dice_roll'
+  | 'fortune_shake'
+  | 'swing_whoosh'
+  | 'sketch_pencil'
+  | 'swim_splash';
 
 export type TimeOfDayPhase = 'dawn' | 'day' | 'dusk' | 'night';
 
@@ -369,7 +610,20 @@ export type BiomeId =
   | 'mountain'
   | 'market'
   | 'waterfall'
-  | 'peach_orchard';
+  | 'peach_orchard'
+  | 'communal'
+  | 'misty_shrine'
+  | 'kiln'
+  | 'heritage'
+  | 'lantern_port'
+  | 'inn'
+  | 'mountain_pass'
+  | 'cham_ruin'
+  | 'floating_market'
+  | 'delta_palm'
+  | 'post_station'
+  | 'coastal_bay'
+  | 'beach';
 
 export type SurfaceType = 'grass' | 'stone' | 'dirt' | 'wood' | 'shallow_water';
 
@@ -380,6 +634,8 @@ export interface CircleCollider {
   z: number;
   radius: number;
   tag?: string;
+  jumpable?: boolean;
+  maxY?: number;
 }
 
 export interface BoxCollider {
@@ -391,6 +647,8 @@ export interface BoxCollider {
   halfD: number;
   yaw?: number;
   tag?: string;
+  jumpable?: boolean;
+  maxY?: number;
 }
 
 export type ColliderDef = CircleCollider | BoxCollider;
@@ -402,6 +660,8 @@ export interface WorldCollisionCircle {
   radius: number;
   label?: string;
   tag?: string;
+  jumpable?: boolean;
+  maxY?: number;
 }
 
 export interface SaveDataV1 {
@@ -434,7 +694,7 @@ export interface SaveDataV2 {
   litLanternIds: string[];
   bellRungCount: number;
   beaconLit: boolean;
-  quests: Record<QuestId, QuestProgress>;
+  quests: Partial<Record<QuestId, QuestProgress>>;
   dialogueVars: Record<string, string | number | boolean>;
   audio: AudioSettings;
   photosTaken: number;
@@ -448,7 +708,57 @@ export interface SaveDataV2 {
   seatsRestedCount: number;
 }
 
-export type SaveData = SaveDataV2;
+export interface SaveDataV3 {
+  version: 3;
+  savedAt: string;
+  playerPos: Vec3;
+  playerYaw: number;
+  hour: number;
+  discoveredLandmarks: LandmarkId[];
+  collectedIds: string[];
+  litLanternIds: string[];
+  bellRungCount: number;
+  beaconLit: boolean;
+  quests: Record<QuestId, QuestProgress>;
+  dialogueVars: Record<string, string | number | boolean>;
+  audio: AudioSettings;
+  photosTaken: number;
+  playTimeSec: number;
+  npcChatsWitnessed: number;
+  cameraMode: CameraViewMode;
+  incenseLitCount: number;
+  drumsPlayedCount: number;
+  wishesMadeCount: number;
+  poemsReadCount: number;
+  seatsRestedCount: number;
+  // Expansion 3.0: Thiên Lý Việt Nam
+  coins: number;
+  stamina: number;
+  vehicleMode: VehicleMode;
+  unlockedVehicles: VehicleMode[];
+  ownedGear: GearId[];
+  inventoryGoods: Partial<Record<TradeGoodId, number>>;
+  inventoryDishes: Partial<Record<RecipeId, number>>;
+  sketchedLandmarks: LandmarkId[];
+  collectedCaDaoIds: string[];
+  lastFortuneSlipId: string | null;
+  lastFortuneDay: number | null;
+  lunarDay: number;
+  lunarMonth: number;
+  season: SeasonId;
+  weather: WeatherKind;
+  festival: FestivalKind;
+  weatherAutoCycle: boolean;
+  musicStyle: RegionalMusicStyle;
+  wishesLaunched: LanternWishEntry[];
+  minigamesPlayedCount: number;
+  mealsCookedCount: number;
+  tradesCompletedCount: number;
+  dishesSharedCount: number;
+  relicsFoundCount: number;
+}
+
+export type SaveData = SaveDataV3;
 
 export interface ToastEvent {
   id: string;
@@ -458,7 +768,14 @@ export interface ToastEvent {
   durationMs?: number;
 }
 
-export type ModalKind = 'none' | 'dialogue' | 'map' | 'journal' | 'pause' | 'photo';
+export type ModalKind =
+  | 'none'
+  | 'dialogue'
+  | 'map'
+  | 'journal'
+  | 'pause'
+  | 'photo'
+  | 'activity';
 
 export interface WorldMapMarker {
   id: string;
@@ -475,6 +792,7 @@ export interface GameStateSnapshot {
   playerPos: Vec3;
   playerYaw: number;
   currentLandmark: LandmarkId | null;
+  currentZone: RegionZone;
   time: TimeOfDayState;
   discoveredLandmarks: LandmarkId[];
   collectedIds: string[];
@@ -485,6 +803,7 @@ export interface GameStateSnapshot {
   dialogueVars: Record<string, string | number | boolean>;
   audio: AudioSettings;
   activeModal: ModalKind;
+  activeActivity: ActivityModalKind | null;
   activeDialogue: DialogueViewState | null;
   nearestInteractable: InteractableTarget | null;
   photosTaken: number;
@@ -493,10 +812,39 @@ export interface GameStateSnapshot {
   lanternsReleasedCount: number;
   cameraMode: CameraViewMode;
   isSitting: boolean;
+  isSwimming: boolean;
+  isSheltered: boolean;
+  effectiveWaterLevel: number;
   incenseLitCount: number;
   drumsPlayedCount: number;
   wishesMadeCount: number;
   poemsReadCount: number;
   seatsRestedCount: number;
   guideMarkersCount?: number;
+  // Expansion 3.0 state
+  coins: number;
+  stamina: number;
+  vehicleMode: VehicleMode;
+  unlockedVehicles: VehicleMode[];
+  ownedGear: GearId[];
+  inventoryGoods: Partial<Record<TradeGoodId, number>>;
+  inventoryDishes: Partial<Record<RecipeId, number>>;
+  sketchedLandmarks: LandmarkId[];
+  collectedCaDaoIds: string[];
+  lastFortuneSlipId: string | null;
+  lastFortuneDay: number | null;
+  lunarDay: number;
+  lunarMonth: number;
+  season: SeasonId;
+  weather: WeatherKind;
+  festival: FestivalKind;
+  weatherAutoCycle: boolean;
+  calendarWeather: CalendarWeatherState;
+  musicStyle: RegionalMusicStyle;
+  wishesLaunched: LanternWishEntry[];
+  minigamesPlayedCount: number;
+  mealsCookedCount: number;
+  tradesCompletedCount: number;
+  dishesSharedCount: number;
+  relicsFoundCount: number;
 }

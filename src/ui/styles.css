@@ -812,7 +812,7 @@
 /* Toast Notifications */
 .lk-toast-stack {
   position: absolute;
-  top: 66px;
+  top: 86px;
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -1984,5 +1984,753 @@
 
   .lk-time-presets {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Expansion 3.0: Thiên Lý Việt Nam UI Styles                          */
+/* ------------------------------------------------------------------ */
+
+/* Lunar Date & Weather/Season Chip beneath Compass Clock */
+.lk-lunar-chip {
+  padding: 3px 12px;
+  border-radius: var(--lk-radius-pill);
+  background: rgba(18, 24, 21, 0.8);
+  border: 1px solid rgba(224, 180, 84, 0.36);
+  color: #f6eedc;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(10, 14, 12, 0.25);
+  backdrop-filter: blur(4px);
+}
+
+.lk-lunar-chip.is-festival {
+  background: rgba(128, 38, 26, 0.9);
+  border-color: var(--lk-gold-bright);
+  color: #fff6dc;
+}
+
+.lk-lunar-chip.is-flood {
+  background: rgba(24, 62, 74, 0.9);
+  border-color: #79d6e6;
+  color: #ebfbff;
+}
+
+/* Coins & Stamina Compact Row in Top-Left Cluster */
+.lk-vital-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 192px;
+  padding: 4px 9px;
+  border-radius: var(--lk-radius-pill);
+  background: var(--lk-lacquer);
+  border: 1px solid rgba(224, 180, 84, 0.36);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
+}
+
+.lk-coins-badge {
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--lk-gold-bright);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.lk-stamina-wrap {
+  flex: 1;
+  min-width: 60px;
+}
+
+.lk-stamina-track {
+  width: 100%;
+  height: 7px;
+  border-radius: var(--lk-radius-pill);
+  background: rgba(246, 238, 220, 0.18);
+  border: 1px solid rgba(246, 238, 220, 0.22);
+  overflow: hidden;
+}
+
+.lk-stamina-fill {
+  height: 100%;
+  border-radius: var(--lk-radius-pill);
+  background: linear-gradient(90deg, #2d8a6d 0%, #62c7a2 100%);
+  transition: width 180ms ease;
+}
+
+.lk-stamina-fill.is-low {
+  background: linear-gradient(90deg, #b8442a 0%, #e69d45 100%);
+}
+
+/* Calm Sitting Pill */
+.lk-sitting-pill {
+  position: absolute;
+  bottom: 92px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 14px;
+  border-radius: var(--lk-radius-pill);
+  background: rgba(18, 24, 21, 0.84);
+  border: 1px solid var(--lk-lacquer-border);
+  color: var(--lk-ink-light);
+  font-size: 12.5px;
+  font-weight: 600;
+  box-shadow: var(--lk-shadow-soft);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* Vehicle Switcher Strip (Bottom-Center above Hints) */
+.lk-vehicle-strip {
+  position: absolute;
+  bottom: 48px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 6px;
+  border-radius: var(--lk-radius-pill);
+  background: rgba(18, 24, 21, 0.78);
+  border: 1px solid rgba(224, 180, 84, 0.34);
+  box-shadow: var(--lk-shadow-soft);
+  backdrop-filter: blur(5px);
+  pointer-events: auto;
+}
+
+.lk-modal-open .lk-vehicle-strip,
+.lk-modal-open .lk-sitting-pill {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.lk-interact-prompt {
+  bottom: 94px;
+}
+
+.lk-vehicle-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border-radius: var(--lk-radius-pill);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--lk-ink-light);
+  font-family: var(--lk-font-sans);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease;
+}
+
+.lk-vehicle-btn:hover:not(:disabled) {
+  background: rgba(246, 238, 220, 0.14);
+  border-color: rgba(230, 188, 98, 0.5);
+}
+
+.lk-vehicle-btn.is-active {
+  background: var(--lk-jade);
+  border-color: var(--lk-gold-bright);
+  color: #fff9ec;
+  box-shadow: 0 2px 8px rgba(40, 102, 82, 0.45);
+}
+
+.lk-vehicle-btn.is-locked,
+.lk-vehicle-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.lk-vehicle-btn .lk-keycap {
+  min-width: 16px;
+  height: 16px;
+  font-size: 10px;
+}
+
+/* Map Sidebar Region Headers */
+.lk-map-region-head {
+  margin-top: 6px;
+  padding: 3px 6px;
+  font-family: var(--lk-font-serif);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--lk-jade);
+  border-bottom: 1px solid var(--lk-border-ink);
+}
+
+.lk-map-region-head:first-child {
+  margin-top: 0;
+}
+
+/* Activity Modal */
+.lk-activity-panel {
+  max-width: 780px;
+}
+
+.lk-activity-header-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.lk-activity-coins-pill {
+  padding: 5px 12px;
+  border-radius: var(--lk-radius-pill);
+  background: var(--lk-gold-tint);
+  border: 1px solid var(--lk-border-gold);
+  color: var(--lk-ink);
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.lk-activity-banner {
+  margin-bottom: 13px;
+  padding: 8px 12px;
+  border-radius: var(--lk-radius-sm);
+  background: var(--lk-gold-tint);
+  border: 1px solid var(--lk-border-gold);
+  color: var(--lk-ink);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.lk-activity-banner.is-jade {
+  background: var(--lk-jade-tint);
+  border-color: rgba(40, 102, 82, 0.38);
+  color: var(--lk-ink);
+}
+
+.lk-trade-table {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--lk-border-ink);
+  border-radius: var(--lk-radius-sm);
+  overflow: hidden;
+  background: rgba(255, 251, 242, 0.72);
+}
+
+.lk-trade-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) 62px 62px 46px 126px;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 11px;
+  border-bottom: 1px solid rgba(74, 61, 46, 0.14);
+  font-size: 13px;
+}
+
+.lk-trade-row:last-child {
+  border-bottom: none;
+}
+
+.lk-trade-row.is-head {
+  background: rgba(220, 204, 164, 0.45);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--lk-ink-soft);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.lk-trade-name {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+
+.lk-trade-name strong {
+  color: var(--lk-ink);
+  font-size: 13.5px;
+}
+
+.lk-trade-name span {
+  font-size: 11px;
+  color: var(--lk-ink-muted);
+}
+
+.lk-trade-price,
+.lk-trade-qty {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  color: var(--lk-ink);
+}
+
+.lk-trade-price.is-sell {
+  color: var(--lk-jade);
+}
+
+.lk-trade-actions {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.lk-activity-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.lk-activity-card {
+  padding: 12px 13px;
+  border-radius: var(--lk-radius-md);
+  background: rgba(255, 251, 242, 0.78);
+  border: 1px solid var(--lk-border-ink);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.lk-activity-card.is-owned {
+  border-color: rgba(40, 102, 82, 0.45);
+  background: rgba(40, 102, 82, 0.07);
+}
+
+.lk-activity-card-title {
+  font-family: var(--lk-font-serif);
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--lk-ink);
+}
+
+.lk-activity-card-desc {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--lk-ink-soft);
+  flex: 1;
+}
+
+/* Fortune Slip & Bamboo Cylinder */
+.lk-fortune-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 0;
+}
+
+.lk-fortune-cylinder {
+  width: 78px;
+  height: 112px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  position: relative;
+}
+
+.lk-fortune-cylinder.is-shaking {
+  animation: lk-shake 180ms ease-in-out infinite;
+}
+
+.lk-fortune-sticks {
+  display: flex;
+  gap: 5px;
+  margin-bottom: -8px;
+  z-index: 1;
+}
+
+.lk-fortune-sticks span {
+  width: 7px;
+  height: 44px;
+  border-radius: 3px 3px 0 0;
+  background: linear-gradient(180deg, #a63424 0%, #c9922c 24%, #e8cb8e 100%);
+  border: 1px solid #5c3d1e;
+}
+
+.lk-fortune-sticks span:nth-child(2) { height: 50px; transform: rotate(-6deg); }
+.lk-fortune-sticks span:nth-child(3) { height: 48px; transform: rotate(5deg); }
+
+.lk-fortune-cup {
+  width: 68px;
+  height: 70px;
+  border-radius: 6px 6px 14px 14px;
+  background: linear-gradient(135deg, #8a5628 0%, #5c3718 100%);
+  border: 2px solid #d4a146;
+  color: #f6eedc;
+  font-family: var(--lk-font-serif);
+  font-size: 16px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: var(--lk-shadow-soft);
+  z-index: 2;
+}
+
+.lk-fortune-slip {
+  width: 100%;
+  max-width: 480px;
+  padding: 16px 20px;
+  border-radius: var(--lk-radius-md);
+  background: linear-gradient(180deg, #fff9ea 0%, #f1e3be 100%);
+  border: 1.5px solid var(--lk-border-gold);
+  box-shadow: var(--lk-shadow-soft);
+  text-align: center;
+}
+
+.lk-fortune-slip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.lk-fortune-num {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--lk-ink-soft);
+}
+
+.lk-fortune-tier {
+  padding: 2px 10px;
+  border-radius: var(--lk-radius-pill);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #fff8ea;
+  background: var(--lk-jade);
+}
+
+.lk-fortune-tier.is-dai-cat { background: #9e3828; }
+.lk-fortune-tier.is-thuong-cat { background: #b57712; }
+.lk-fortune-tier.is-binh-an { background: #286652; }
+.lk-fortune-tier.is-tieu-hung { background: #5a5248; }
+
+.lk-fortune-title {
+  margin: 0 0 8px;
+  font-family: var(--lk-font-serif);
+  font-size: 20px;
+  color: var(--lk-ink);
+}
+
+.lk-fortune-verse {
+  margin: 0 0 10px;
+  font-family: var(--lk-font-serif);
+  font-style: italic;
+  font-size: 14.5px;
+  line-height: 1.6;
+  color: var(--lk-ink);
+  white-space: pre-wrap;
+}
+
+.lk-fortune-meaning {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--lk-ink-soft);
+}
+
+.lk-fortune-effect {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--lk-jade);
+}
+
+/* Dice Minigame */
+.lk-dice-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 0;
+}
+
+.lk-bet-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--lk-ink-soft);
+}
+
+.lk-btn.is-selected {
+  background: var(--lk-gold);
+  color: #1f170d;
+  border-color: #6b470c;
+}
+
+.lk-dice-tray {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 18px 28px;
+  border-radius: var(--lk-radius-lg);
+  background: rgba(74, 48, 28, 0.12);
+  border: 1.5px solid var(--lk-border-gold);
+}
+
+.lk-dice-tray.is-rolling .lk-die-face {
+  animation: lk-shake 160ms linear infinite;
+}
+
+.lk-die-face {
+  width: 62px;
+  height: 62px;
+  border-radius: 12px;
+  background: #fffaf0;
+  border: 2px solid var(--lk-ink-soft);
+  box-shadow: 0 5px 12px rgba(0, 0, 0, 0.18);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 46px;
+  line-height: 1;
+  color: var(--lk-ink);
+}
+
+/* Swing Timing Minigame */
+.lk-swing-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 0;
+}
+
+.lk-swing-track {
+  position: relative;
+  width: 100%;
+  max-width: 480px;
+  height: 30px;
+  border-radius: var(--lk-radius-pill);
+  background: rgba(74, 61, 46, 0.22);
+  border: 2px solid var(--lk-border-gold);
+  overflow: hidden;
+}
+
+.lk-swing-gold-zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 41%;
+  width: 18%;
+  background: linear-gradient(90deg, rgba(201, 146, 44, 0.45) 0%, #e6bc62 50%, rgba(201, 146, 44, 0.45) 100%);
+  border-left: 1.5px solid #9e3828;
+  border-right: 1.5px solid #9e3828;
+}
+
+.lk-swing-needle {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 8px;
+  border-radius: 4px;
+  background: #1f4f3f;
+  border: 1.5px solid #fff6dc;
+  transform: translateX(-50%);
+  box-shadow: 0 0 8px rgba(31, 79, 63, 0.6);
+}
+
+.lk-activity-result {
+  padding: 9px 16px;
+  border-radius: var(--lk-radius-sm);
+  background: rgba(74, 61, 46, 0.12);
+  border: 1px solid var(--lk-border-ink);
+  color: var(--lk-ink);
+  font-size: 13.5px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.lk-activity-result.is-win {
+  background: var(--lk-jade-tint);
+  border-color: var(--lk-jade);
+  color: var(--lk-jade);
+}
+
+/* Lantern Wish */
+.lk-wish-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.lk-wish-form {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.lk-wish-label {
+  font-family: var(--lk-font-serif);
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--lk-ink);
+}
+
+.lk-wish-input {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: var(--lk-radius-sm);
+  border: 1.5px solid var(--lk-border-gold);
+  background: #fffcf4;
+  color: var(--lk-ink);
+  font-family: var(--lk-font-sans);
+  font-size: 14px;
+}
+
+.lk-wish-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lk-wish-chip {
+  padding: 7px 11px;
+  border-radius: var(--lk-radius-sm);
+  background: rgba(255, 248, 224, 0.85);
+  border: 1px solid var(--lk-border-gold);
+  font-family: var(--lk-font-serif);
+  font-style: italic;
+  font-size: 13.5px;
+  color: var(--lk-ink-soft);
+}
+
+/* Journal 5-tab & Inventory / Music Cards */
+.lk-tabs {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.lk-tab-btn {
+  white-space: nowrap;
+  font-size: 13.5px;
+  padding: 8px 13px 9px;
+}
+
+.lk-inventory-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  border-radius: var(--lk-radius-sm);
+  background: rgba(255, 251, 242, 0.78);
+  border: 1px solid var(--lk-border-ink);
+}
+
+.lk-inventory-chip > div {
+  display: flex;
+  flex-direction: column;
+  font-size: 12.5px;
+  color: var(--lk-ink);
+}
+
+.lk-inventory-chip span {
+  font-size: 11px;
+  color: var(--lk-jade);
+  font-weight: 600;
+}
+
+.lk-music-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.lk-music-card {
+  appearance: none;
+  width: 100%;
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: var(--lk-radius-md);
+  background: rgba(255, 251, 242, 0.76);
+  border: 1px solid var(--lk-border-ink);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.lk-music-card:hover {
+  background: var(--lk-gold-tint);
+  border-color: var(--lk-border-gold);
+}
+
+.lk-music-card.is-active {
+  background: var(--lk-jade-tint);
+  border-color: var(--lk-jade);
+}
+
+/* Pause Mood Presets Grid */
+.lk-mood-presets {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.lk-mood-btn.is-active {
+  background: var(--lk-jade);
+  border-color: var(--lk-gold-bright);
+  color: #fff9ec;
+}
+
+.lk-mood-btn.is-active span {
+  color: #e6dcc6;
+}
+
+@keyframes lk-shake {
+  0% { transform: rotate(-6deg) translateY(0); }
+  50% { transform: rotate(6deg) translateY(-3px); }
+  100% { transform: rotate(-6deg) translateY(0); }
+}
+
+/* Compact 1024×600 Adjustments for Expansion 3.0 */
+@media (max-width: 1120px), (max-height: 650px) {
+  .lk-vital-row {
+    width: 170px;
+    padding: 3px 8px;
+  }
+
+  .lk-lunar-chip {
+    font-size: 10.5px;
+    padding: 2px 9px;
+  }
+
+  .lk-vehicle-strip {
+    bottom: 42px;
+    gap: 3px;
+    padding: 3px 5px;
+  }
+
+  .lk-vehicle-btn {
+    padding: 3px 7px;
+    font-size: 11px;
+  }
+
+  .lk-interact-prompt {
+    bottom: 84px;
+  }
+
+  .lk-sitting-pill {
+    bottom: 82px;
+  }
+
+  .lk-mood-presets {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .lk-trade-row {
+    grid-template-columns: minmax(0, 1.5fr) 52px 52px 36px 112px;
+    gap: 6px;
+    padding: 6px 8px;
+    font-size: 12px;
   }
 }

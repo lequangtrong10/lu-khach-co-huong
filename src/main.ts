@@ -1,6 +1,16 @@
 import * as THREE from 'three';
 import { AudioEngine } from './audio/AudioEngine';
+import {
+  CA_DAO_LIST,
+  GEAR_ITEMS,
+  RECIPES,
+  TRADE_GOODS,
+  VEHICLE_LABELS_VI,
+  VEHICLE_PRICES,
+  getFortuneSlipById,
+} from './data/culture';
 import { DIALOGUE_GRAPHS } from './data/dialogues';
+import { TRAVELER_NPCS_LIST } from './data/npcs';
 import { QUESTS } from './data/quests';
 import { CameraRig } from './entities/CameraRig';
 import { NpcManager, type ActiveConversationInfo } from './entities/NpcManager';
@@ -8,37 +18,73 @@ import { PlayerController, type InteractableCandidate } from './entities/PlayerC
 import { eventBus } from './state/EventBus';
 import { gameState, getTimePhase } from './state/GameState';
 import { saveSystem } from './state/SaveSystem';
+import { advanceCalendarDay, setManualWeather } from './systems/CalendarWeather';
 import { DialogueRunner } from './systems/DialogueRunner';
+import {
+  DICE_FACES,
+  buyGear,
+  buyGood,
+  buyVehicle,
+  cookRecipe,
+  drawFortuneSlip,
+  eatDish,
+  evaluateSwingTiming,
+  getBuyPrice,
+  getSellPrice,
+  launchLanternWish,
+  performSketch,
+  rollDiceGame,
+  sellGood,
+} from './systems/LifestyleSystems';
 import { QuestSystem } from './systems/QuestSystem';
-import type {
-  CameraViewMode,
-  GameStateSnapshot,
-  InteractableTarget,
-  LandmarkId,
-  NpcBubbleEvent,
-  NpcId,
-  NpcRuntimeSnapshot,
-  QuestGuideMarker,
-  TimeOfDayPhase,
-  WorldCollisionCircle,
+import {
+  ALL_VEHICLE_MODES,
+  type ActivityModalKind,
+  type CalendarWeatherState,
+  type CameraViewMode,
+  type GameStateSnapshot,
+  type InteractableTarget,
+  type LandmarkId,
+  type NpcBubbleEvent,
+  type NpcId,
+  type NpcRuntimeSnapshot,
+  type QuestGuideMarker,
+  type RegionZone,
+  type TimeOfDayPhase,
+  type VehicleMode,
+  type WorldCollisionCircle,
 } from './types';
-import { UIManager, type QuestTrackerInfo } from './ui/UIManager';
+import {
+  UIManager,
+  type ActivityModalData,
+  type DiceRollResult,
+  type QuestTrackerInfo,
+  type SwingGameResult,
+} from './ui/UIManager';
 import { AtmosphereManager } from './world/Atmosphere';
 import {
   BEACON_POSITION,
   BELL_POSITION,
+  BRIDGES,
   COLLECTIBLES,
   DRUM_POSITION,
   INCENSE_POSITION,
+  INTERIOR_BUILDINGS,
   LANDMARKS,
+  ONG_DIA_SHRINE_POS,
   POEM_STELE_POSITION,
+  RELIC_POSITION,
   SEAT_SPOTS,
+  SKETCH_SPOTS,
+  WATER_LEVEL,
   WISHING_STONE_POSITION,
+  getEffectiveWaterLevel,
   getGroundedPos,
   getLandmarkById,
   getNearestLandmark,
   getWalkableHeight,
 } from './world/TerrainHeight';
+import { WildlifeManager } from './world/Wildlife';
 import { WorldManager } from './world/WorldBuilder';
 
 // ---------------------------------------------------------------------------
@@ -50,11 +96,37 @@ const AUTOSAVE_INTERVAL_SEC = 60;
 const GUIDE_REFRESH_INTERVAL_SEC = 0.2; // 5 Hz calm cadence for moving NPC markers
 const COLLECTIBLE_BY_ID = new Map(COLLECTIBLES.map((c) => [c.id, c]));
 const SEAT_BY_ID = new Map(SEAT_SPOTS.map((s) => [s.id, s]));
+const SKETCH_BY_ID = new Map(SKETCH_SPOTS.map((s) => [s.id, s]));
+const TRAVELER_ID_SET = new Set<string>(TRAVELER_NPCS_LIST.map((n) => n.id));
+
+const REGION_ORIGIN_LABELS: Readonly<Record<RegionZone, string>> = {
+  north: 'Bắc Bộ',
+  central: 'Miền Trung',
+  south: 'Nam Bộ',
+  mountain: 'Miền Núi',
+};
+
+const VEHICLE_EFFECT_VI: Readonly<Record<VehicleMode, string>> = {
+  foot: 'Bước chân tự do, có thể bơi qua sông và vào mọi nội thất',
+  sampan: 'Chèo dọc sông Bắc – Trung – Nam, len lỏi Chợ Nổi',
+  horse: 'Phi nhanh dọc đường thiên lý Bắc – Trung – Nam',
+  ox_cart: 'Chở hàng êm ái, tiết kiệm thể lực đường xa',
+  sailboat: 'Lướt sóng sông lớn và dong buồm ra Vịnh Biển Ngọc',
+};
+
+const DIGIT_TO_VEHICLE: Readonly<Record<string, VehicleMode>> = {
+  Digit1: 'foot',
+  Digit2: 'horse',
+  Digit3: 'ox_cart',
+  Digit4: 'sampan',
+  Digit5: 'sailboat',
+};
 
 const POEM_COUPLETS: readonly string[] = [
   '“Đào rơi trước gác hương còn đọng, / Mây trắng lưng đèo gió vẫn ngân.”',
   '“Một tiếng chuông chùa tan sương sớm, / Đôi bờ sông biếc giữ hồn quê.”',
   '“Thác bạc tuôn dài theo vách đá, / Lữ khách dừng chân gửi mộng lành.”',
+  '“Đèo Mây gió lộng nhìn ra biển, / Một dải non sông thắm nghĩa tình.”',
 ];
 
 function isEditableElement(target: EventTarget | null): boolean {
@@ -77,10 +149,22 @@ interface DebugGameBridge {
   getNpcCount: () => number;
   getLandmarkCount: () => number;
   getColliderCount: () => number;
+  getInteriorCount: () => number;
+  getBridgeCount: () => number;
+  getWildlifeCount: () => number;
+  getTravelerCount: () => number;
   getCameraMode: () => CameraViewMode;
   setCameraMode: (mode: CameraViewMode) => void;
-  getActiveGuideMarkers: () => QuestGuideMarker[];
+  getVehicleMode: () => VehicleMode;
+  setVehicleMode: (mode: VehicleMode) => boolean;
+  unlockAllVehiclesForTest: () => void;
   isPlayerSitting: () => boolean;
+  isPlayerSwimming: () => boolean;
+  isPlayerSheltered: () => boolean;
+  getEffectiveWaterLevel: () => number;
+  setWeatherMood: (partial: Partial<CalendarWeatherState>) => void;
+  openActivity: (activity: ActivityModalKind) => void;
+  getActiveGuideMarkers: () => QuestGuideMarker[];
   getActiveConversations: () => ActiveConversationInfo[];
   getWorldCounts: () => ReturnType<WorldManager['getDebugCounts']>;
   getAudioEnergy: () => number;
@@ -125,18 +209,19 @@ function bootstrap(): void {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.setSize(window.innerWidth, window.innerHeight, false);
 
-  // Scene & Camera (far = 820 for 800m Đại Thung Lũng + 580m sky dome)
+  // Scene & Camera (far = 1300 for 1200m Thiên Lý Việt Nam + 860m sky dome & coastal horizon)
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(
     55,
     Math.max(1, window.innerWidth) / Math.max(1, window.innerHeight),
     0.2,
-    820,
+    1300,
   );
 
   // Core Managers & Unified CollisionWorld
   const atmosphere = new AtmosphereManager(scene, renderer);
   const worldManager = new WorldManager(scene, gameState);
+  const wildlife = new WildlifeManager(scene);
   const collisionWorld = worldManager.getCollisionWorld();
 
   const player = new PlayerController(scene, gameState);
@@ -155,11 +240,19 @@ function bootstrap(): void {
   let lastGuideRefreshElapsed = -1;
   let guideDirty = true;
   let latestGuideMarkers: QuestGuideMarker[] = [];
+  let lastPriceLandmarkId: LandmarkId = 'lang_an_yen';
   let contextLost = false;
   let rafId: number | null = null;
 
   // Live NPC bubbles tracked via EventBus for smooth viewport projection
   const activeBubbles = new Map<NpcId, NpcBubbleEvent>();
+
+  function getActiveLandmarkId(): LandmarkId {
+    const snap = gameState.getSnapshot();
+    if (snap.currentLandmark) return snap.currentLandmark;
+    const p = player.getPosition();
+    return getNearestLandmark(p.x, p.z).landmark.id;
+  }
 
   function applyCameraMode(mode: CameraViewMode): void {
     gameState.setCameraMode(mode);
@@ -167,6 +260,115 @@ function bootstrap(): void {
       cameraRig.setViewMode(mode);
     }
     player.setFirstPersonHidden(mode === 'first_person');
+  }
+
+  function selectVehicle(mode: VehicleMode): boolean {
+    const snap = gameState.getSnapshot();
+    if (!snap.unlockedVehicles.includes(mode)) {
+      audio.playCue('ui_click', undefined, 0.5);
+      gameState.showToast({
+        titleVi: `Chưa mở khóa ${VEHICLE_LABELS_VI[mode]}`,
+        messageVi: 'Mua phương tiện này tại Chợ Phiên / Trạm Dịch!',
+        kind: 'info',
+        durationMs: 3200,
+      });
+      return false;
+    }
+    if (player.getVehicleMode() === mode && snap.vehicleMode === mode) {
+      return true;
+    }
+    gameState.setVehicleMode(mode);
+    player.setVehicleMode(mode);
+    cameraRig.setVehicleMode(mode);
+
+    if (mode === 'horse' || mode === 'ox_cart') {
+      audio.playCue('horse_hoof', undefined, 0.8);
+    } else if (mode === 'sampan') {
+      audio.playCue('oar_splash', undefined, 0.85);
+    } else if (mode === 'sailboat') {
+      audio.playCue('sail_wind', undefined, 0.85);
+    } else {
+      audio.playCue('ui_click', undefined, 0.7);
+    }
+    return true;
+  }
+
+  function toggleLandBoatSmart(): void {
+    const snap = gameState.getSnapshot();
+    const cur = player.getVehicleMode();
+    const isBoat = cur === 'sampan' || cur === 'sailboat';
+    if (isBoat) {
+      selectVehicle('foot');
+      return;
+    }
+    // Prefer sailboat near southern coastal bay if unlocked, else sampan
+    const p = player.getPosition();
+    if (p.z > 320 && snap.unlockedVehicles.includes('sailboat')) {
+      selectVehicle('sailboat');
+    } else {
+      selectVehicle('sampan');
+    }
+  }
+
+  function syncVehicleFromState(): void {
+    const mode = gameState.getSnapshot().vehicleMode;
+    player.setVehicleMode(mode);
+    cameraRig.setVehicleMode(mode);
+  }
+
+  function applyWeatherMood(partial: Partial<CalendarWeatherState>): void {
+    const current = gameState.getSnapshot().calendarWeather;
+    const next = setManualWeather(current, partial);
+    gameState.setCalendarState({
+      lunarDay: next.lunarDay,
+      lunarMonth: next.lunarMonth,
+      season: next.season,
+      weather: next.weather,
+      festival: next.festival,
+      autoCycle: next.autoCycle,
+      rainIntensity: next.rainIntensity,
+    });
+  }
+
+  function buildLifestyleModalData(landmarkId: LandmarkId): ActivityModalData {
+    const snap = gameState.getSnapshot();
+    const isMarketDay = snap.calendarWeather.isMarketDay;
+    const hasTheBai = gameState.hasGear('the_bai');
+    const luckBonus = snap.lastFortuneSlipId
+      ? (getFortuneSlipById(snap.lastFortuneSlipId)?.luckBonus ?? 0)
+      : 0;
+
+    return {
+      tradeGoods: TRADE_GOODS.map((g) => ({
+        id: g.id,
+        nameVi: g.nameVi,
+        originVi: REGION_ORIGIN_LABELS[g.originRegion],
+        buyPrice: getBuyPrice(g.id, landmarkId, isMarketDay, hasTheBai, luckBonus),
+        sellPrice: getSellPrice(g.id, landmarkId, isMarketDay, hasTheBai, luckBonus),
+      })),
+      gearItems: GEAR_ITEMS.map((g) => ({
+        id: g.id,
+        nameVi: g.nameVi,
+        effectVi: g.descriptionVi,
+        price: g.price,
+      })),
+      vehicleUnlocks: (['horse', 'ox_cart', 'sailboat'] as const).map((mode) => ({
+        mode,
+        nameVi: VEHICLE_LABELS_VI[mode],
+        effectVi: VEHICLE_EFFECT_VI[mode],
+        price: VEHICLE_PRICES[mode],
+      })),
+      recipes: RECIPES.map((r) => ({
+        id: r.id,
+        nameVi: r.nameVi,
+        staminaRestore: r.staminaRestore,
+        cost: r.costCoins,
+        descVi: r.descriptionVi,
+      })),
+      fortuneSlip: snap.lastFortuneSlipId
+        ? (getFortuneSlipById(snap.lastFortuneSlipId) ?? null)
+        : null,
+    };
   }
 
   cameraRig.setOnViewModeChange((mode) => {
@@ -188,7 +390,7 @@ function bootstrap(): void {
       ok: res.ok,
       source: 'primary',
       messageVi: res.ok
-        ? 'Đã lưu hành trình cố hương.'
+        ? 'Đã lưu hành trình Thiên Lý Việt Nam.'
         : res.error ?? 'Không thể lưu hành trình.',
     });
     if (!silent) {
@@ -230,7 +432,6 @@ function bootstrap(): void {
   }
 
   function capturePhotoPng(): void {
-    // Render crisp current frame before snapshot
     renderer.render(scene, camera);
     try {
       const dataUrl = renderer.domElement.toDataURL('image/png');
@@ -263,12 +464,14 @@ function bootstrap(): void {
       questSystem.syncAllFromState();
       worldManager.syncFromState();
       player.syncFromState();
+      syncVehicleFromState();
       npcManager.syncFromState();
       activeBubbles.clear();
       applyCameraMode(gameState.getSnapshot().cameraMode);
       gameState.setStarted(true);
       cameraRig.setTitleMode(false);
       cameraRig.snapBehind(player.getPosition(), player.getYaw());
+      refreshLifestyleUiData();
       refreshQuestTracker();
       refreshGuideMarkers();
       lastAutosaveElapsed = elapsedSec;
@@ -303,12 +506,14 @@ function bootstrap(): void {
       questSystem.ensureConquerInvited();
       worldManager.syncFromState();
       player.syncFromState();
+      syncVehicleFromState();
       npcManager.syncFromState();
       activeBubbles.clear();
       applyCameraMode(gameState.getSnapshot().cameraMode);
       gameState.setStarted(true);
       cameraRig.setTitleMode(false);
       cameraRig.snapBehind(player.getPosition(), player.getYaw());
+      refreshLifestyleUiData();
       refreshQuestTracker();
       refreshGuideMarkers();
       lastAutosaveElapsed = elapsedSec;
@@ -376,9 +581,11 @@ function bootstrap(): void {
       questSystem.ensureConquerInvited();
       worldManager.syncFromState();
       player.syncFromState();
+      syncVehicleFromState();
       npcManager.syncFromState();
       applyCameraMode(gameState.getSnapshot().cameraMode);
       cameraRig.snapBehind(player.getPosition(), player.getYaw());
+      refreshLifestyleUiData();
       refreshQuestTracker();
       refreshGuideMarkers();
       gameState.showToast({
@@ -398,10 +605,12 @@ function bootstrap(): void {
       questSystem.syncAllFromState();
       worldManager.syncFromState();
       player.syncFromState();
+      syncVehicleFromState();
       npcManager.syncFromState();
       activeBubbles.clear();
       applyCameraMode(gameState.getSnapshot().cameraMode);
       cameraRig.snapBehind(player.getPosition(), player.getYaw());
+      refreshLifestyleUiData();
       refreshQuestTracker();
       refreshGuideMarkers();
       eventBus.emit('save:status', {
@@ -439,10 +648,164 @@ function bootstrap(): void {
       audio.playCue('ui_click', undefined, 0.7);
       applyCameraMode(next);
     },
+    // Expansion 3.0 Lifestyle Callbacks
+    onSelectVehicle: (mode) => {
+      selectVehicle(mode);
+    },
+    onBuyGood: (goodId) => {
+      const lmId = getActiveLandmarkId();
+      const res = buyGood(gameState, goodId, lmId, 1);
+      if (!res.ok) {
+        gameState.showToast({
+          titleVi: 'Không thể mua hàng',
+          messageVi: res.messageVi,
+          kind: 'info',
+          durationMs: 2800,
+        });
+      }
+      refreshLifestyleUiData();
+    },
+    onSellGood: (goodId) => {
+      const lmId = getActiveLandmarkId();
+      const res = sellGood(gameState, goodId, lmId, 1);
+      if (!res.ok) {
+        gameState.showToast({
+          titleVi: 'Không thể bán hàng',
+          messageVi: res.messageVi,
+          kind: 'info',
+          durationMs: 2800,
+        });
+      }
+      refreshLifestyleUiData();
+    },
+    onBuyGear: (gearId) => {
+      const res = buyGear(gameState, gearId);
+      if (!res.ok) {
+        gameState.showToast({
+          titleVi: 'Chưa thể mua trang bị',
+          messageVi: res.messageVi,
+          kind: 'info',
+          durationMs: 2800,
+        });
+      }
+      refreshLifestyleUiData();
+    },
+    onBuyVehicle: (mode) => {
+      const res = buyVehicle(gameState, mode);
+      if (res.ok) {
+        selectVehicle(mode);
+      } else {
+        gameState.showToast({
+          titleVi: 'Chưa thể mở khóa phương tiện',
+          messageVi: res.messageVi,
+          kind: 'info',
+          durationMs: 2800,
+        });
+      }
+      refreshLifestyleUiData();
+    },
+    onCookRecipe: (recipeId) => {
+      const res = cookRecipe(gameState, recipeId);
+      if (!res.ok) {
+        gameState.showToast({
+          titleVi: 'Chưa thể nấu món',
+          messageVi: res.messageVi,
+          kind: 'info',
+          durationMs: 2800,
+        });
+      }
+    },
+    onEatDish: (recipeId) => {
+      const res = eatDish(gameState, recipeId);
+      if (!res.ok) {
+        gameState.showToast({
+          titleVi: 'Không có món trong túi',
+          messageVi: res.messageVi,
+          kind: 'info',
+          durationMs: 2400,
+        });
+      } else {
+        audio.playCue('rest_chime', undefined, 0.7);
+      }
+    },
+    onDrawFortune: () => {
+      const res = drawFortuneSlip(gameState);
+      refreshLifestyleUiData();
+      return res.slip;
+    },
+    onPlayDice: (bet): DiceRollResult => {
+      const snap = gameState.getSnapshot();
+      const safeBet = Math.max(5, Math.floor(bet));
+      if (snap.coins < safeBet) {
+        return {
+          dice: [1, 1, 1],
+          total: 3,
+          win: false,
+          delta: 0,
+          messageVi: `Cần ít nhất ${safeBet} xu để gieo xí ngầu!`,
+        };
+      }
+      audio.playCue('dice_roll');
+      const roll = rollDiceGame(safeBet);
+      const faceToPip = (id: string) => {
+        const idx = DICE_FACES.findIndex((f) => f.id === id);
+        return idx >= 0 ? idx + 1 : 1;
+      };
+      const diceNums: [number, number, number] = [
+        faceToPip(roll.dice[0]),
+        faceToPip(roll.dice[1]),
+        faceToPip(roll.dice[2]),
+      ];
+      gameState.recordMinigameResult('dice', roll.won, roll.coinDelta);
+      return {
+        dice: diceNums,
+        total: diceNums[0] + diceNums[1] + diceNums[2],
+        win: roll.won,
+        delta: roll.coinDelta,
+        messageVi: roll.messageVi,
+      };
+    },
+    onFinishSwing: (meterPos): SwingGameResult => {
+      audio.playCue('swing_whoosh');
+      const evalRes = evaluateSwingTiming(meterPos);
+      const score = Math.round(Math.max(0, 100 - Math.abs(evalRes.meterPos - 0.5) * 200));
+      gameState.recordMinigameResult('swing', evalRes.coins > 0, evalRes.coins);
+      return {
+        score,
+        reward: evalRes.coins,
+        messageVi: evalRes.messageVi,
+      };
+    },
+    onLaunchLanternWish: (text) => {
+      // Emits 'lantern_wish:launched', which WorldBuilder listens to & spawns the rising river hoa đăng
+      launchLanternWish(gameState, text, player.getPosition());
+    },
+    onCloseActivity: () => {
+      audio.playCue('ui_close');
+      gameState.closeActivity();
+    },
+    onSetWeatherMood: (partial) => {
+      audio.playCue('ui_click', undefined, 0.7);
+      applyWeatherMood(partial);
+    },
+    onSetMusicStyle: (style) => {
+      audio.playCue('ui_click', undefined, 0.7);
+      gameState.setMusicStyle(style);
+    },
   });
+
+  function refreshLifestyleUiData(): void {
+    const lmId = getActiveLandmarkId();
+    lastPriceLandmarkId = lmId;
+    ui.setLifestyleData({
+      ...buildLifestyleModalData(lmId),
+      caDaoCatalog: CA_DAO_LIST,
+    });
+  }
 
   ui.setQuestDefs(QUESTS);
   ui.setHasSave(saveSystem.hasSave());
+  refreshLifestyleUiData();
   refreshQuestTracker();
   refreshGuideMarkers();
 
@@ -466,10 +829,31 @@ function bootstrap(): void {
       cameraRig.setPhotoMode(modal === 'photo');
       cameraRig.setInputEnabled(modal === 'none' || modal === 'photo');
       player.setInputEnabled(modal === 'none');
+      if (modal === 'activity') {
+        refreshLifestyleUiData();
+      }
       if (previous === 'dialogue' && modal !== 'dialogue' && activeDialogueNpcId) {
         npcManager.endPlayerInteraction(activeDialogueNpcId);
         activeDialogueNpcId = null;
       }
+    }),
+    eventBus.on('activity:changed', ({ activity }) => {
+      if (activity) {
+        refreshLifestyleUiData();
+      }
+    }),
+    eventBus.on('calendar:changed', () => {
+      refreshLifestyleUiData();
+    }),
+    eventBus.on('economy:gear_acquired', () => {
+      refreshLifestyleUiData();
+    }),
+    eventBus.on('fortune:drawn', () => {
+      refreshLifestyleUiData();
+    }),
+    eventBus.on('vehicle:changed', ({ mode }) => {
+      if (player.getVehicleMode() !== mode) player.setVehicleMode(mode);
+      if (cameraRig.getViewMode() !== undefined) cameraRig.setVehicleMode(mode);
     }),
     eventBus.on('player:teleport', ({ landmarkId, position, yaw }) => {
       const lm = getLandmarkById(landmarkId);
@@ -479,6 +863,7 @@ function bootstrap(): void {
       if (gameState.getSnapshot().activeModal === 'map') {
         gameState.setActiveModal('none');
       }
+      refreshLifestyleUiData();
       audio.playCue('discovery_fanfare', undefined, 0.75);
       gameState.showToast({
         titleVi: `Di chuyển tới ${lm.nameVi}`,
@@ -516,6 +901,9 @@ function bootstrap(): void {
       guideDirty = true;
     }),
     eventBus.on('world:poem_read', () => {
+      guideDirty = true;
+    }),
+    eventBus.on('relic:found', () => {
       guideDirty = true;
     }),
     eventBus.on('world:beacon_lit', () => {
@@ -591,7 +979,7 @@ function bootstrap(): void {
         worldManager.triggerBellRing();
         gameState.showToast({
           titleVi: 'Tiếng Đại Hồng Chung ngân vang',
-          messageVi: `Âm thanh trầm ấm lan tỏa khắp thung lũng (lần thứ ${count}).`,
+          messageVi: `Âm thanh trầm ấm lan tỏa khắp núi non (lần thứ ${count}).`,
           kind: 'discovery',
           durationMs: 3600,
         });
@@ -690,6 +1078,97 @@ function bootstrap(): void {
         });
         break;
       }
+      // ---- Expansion 3.0 Interactables ----
+      case 'cook': {
+        audio.playCue('ui_open');
+        refreshLifestyleUiData();
+        gameState.openActivity('cook');
+        break;
+      }
+      case 'trade': {
+        audio.playCue('ui_open');
+        refreshLifestyleUiData();
+        gameState.openActivity('trade');
+        break;
+      }
+      case 'fortune': {
+        audio.playCue('ui_open');
+        refreshLifestyleUiData();
+        gameState.openActivity('fortune');
+        break;
+      }
+      case 'minigame_dice': {
+        audio.playCue('ui_open');
+        refreshLifestyleUiData();
+        gameState.openActivity('dice');
+        break;
+      }
+      case 'minigame_swing': {
+        audio.playCue('ui_open');
+        refreshLifestyleUiData();
+        gameState.openActivity('swing');
+        break;
+      }
+      case 'minigame_lantern': {
+        audio.playCue('ui_open');
+        refreshLifestyleUiData();
+        gameState.openActivity('lantern_wish');
+        break;
+      }
+      case 'sketch': {
+        const spot = SKETCH_BY_ID.get(target.id);
+        const lmId = spot?.landmarkId ?? getActiveLandmarkId();
+        const res = performSketch(gameState, lmId);
+        audio.playCue('sketch_pencil');
+        if (res.alreadySketched) {
+          gameState.showToast({
+            titleVi: 'Sổ Ký Họa Cố Hương',
+            messageVi: res.messageVi,
+            kind: 'info',
+            durationMs: 2800,
+          });
+        }
+        break;
+      }
+      case 'dock': {
+        toggleLandBoatSmart();
+        break;
+      }
+      case 'relic': {
+        const count = gameState.findRelic({ ...RELIC_POSITION });
+        audio.playCue('discovery_fanfare');
+        gameState.showToast({
+          titleVi: 'Cổ Vật Tháp Chăm Pa',
+          messageVi: `Bạn chiêm ngưỡng pho cổ vật Chăm linh thiêng tỏa sáng giữa gian điện (lần thứ ${count}).`,
+          kind: 'discovery',
+          durationMs: 4200,
+        });
+        break;
+      }
+      case 'tea_table': {
+        gameState.adjustStamina(35, true);
+        audio.playCue('ui_click', undefined, 0.7);
+        gameState.showToast({
+          titleVi: 'Thưởng trà miễn phí',
+          messageVi: 'Chén trà sen thơm ấm giúp tinh thần sảng khoái (+35 thể lực)!',
+          kind: 'info',
+          durationMs: 3200,
+        });
+        break;
+      }
+      case 'spirit_shrine': {
+        gameState.discoverLandmark('mieu_co_suong_mu');
+        gameState.adjustStamina(30, true);
+        gameState.releaseSkyLantern({ ...ONG_DIA_SHRINE_POS });
+        audio.playCue('incense_chime');
+        gameState.showToast({
+          titleVi: 'Miếu Cổ Ông Địa Sương Mù',
+          messageVi: 'Ánh đom đóm bừng sáng quanh án thờ, mang lại bình an và +30 thể lực.',
+          kind: 'discovery',
+          durationMs: 4000,
+        });
+        break;
+      }
     }
   }
 
@@ -715,13 +1194,53 @@ function bootstrap(): void {
       return;
     }
 
-    if (snap.activeModal === 'dialogue') return;
+    if (snap.activeModal === 'dialogue' || snap.activeModal === 'activity') return;
 
     if (code === 'KeyE' && snap.activeModal === 'none') {
       if (snap.nearestInteractable) {
         e.preventDefault();
         interactWithTarget(snap.nearestInteractable);
       }
+      return;
+    }
+
+    // Vehicle quick-select keys 1-5
+    if (snap.activeModal === 'none' && code in DIGIT_TO_VEHICLE && !e.repeat) {
+      e.preventDefault();
+      selectVehicle(DIGIT_TO_VEHICLE[code]);
+      return;
+    }
+
+    // B: smart toggle land <-> boat
+    if (code === 'KeyB' && snap.activeModal === 'none' && !e.repeat) {
+      e.preventDefault();
+      toggleLandBoatSmart();
+      return;
+    }
+
+    // K: Sketch current / nearest landmark
+    if (code === 'KeyK' && snap.activeModal === 'none' && !e.repeat) {
+      e.preventDefault();
+      const lmId = getActiveLandmarkId();
+      const res = performSketch(gameState, lmId);
+      audio.playCue('sketch_pencil');
+      if (res.alreadySketched) {
+        gameState.showToast({
+          titleVi: 'Sổ Ký Họa Cố Hương',
+          messageVi: res.messageVi,
+          kind: 'info',
+          durationMs: 2800,
+        });
+      }
+      return;
+    }
+
+    // C: Open cooking modal
+    if (code === 'KeyC' && snap.activeModal === 'none' && !e.repeat) {
+      e.preventDefault();
+      audio.playCue('ui_open');
+      refreshLifestyleUiData();
+      gameState.openActivity('cook');
       return;
     }
 
@@ -831,21 +1350,61 @@ function bootstrap(): void {
     const dt = Math.min(Math.max(timer.getDelta(), 0), 0.1);
     elapsedSec += dt;
 
-    const snap = gameState.getSnapshot();
-    const activePlay = snap.started && snap.activeModal === 'none';
+    const snapBefore = gameState.getSnapshot();
+    const activePlay = snapBefore.started && snapBefore.activeModal === 'none';
 
     if (activePlay) {
       gameState.addPlayTime(dt);
+      const prevHour = snapBefore.time.hour;
+      const prevCal = snapBefore.calendarWeather;
       gameState.advanceTime(dt * DAY_CYCLE_HOURS_PER_SEC);
+      const afterTime = gameState.getSnapshot().time;
+      // On full day rollover, cycle weather/season/festival cleanly when autoCycle is on
+      if (afterTime.hour < prevHour && prevCal.autoCycle) {
+        const nextCal = advanceCalendarDay(prevCal);
+        gameState.setCalendarState({
+          lunarDay: nextCal.lunarDay,
+          lunarMonth: nextCal.lunarMonth,
+          season: nextCal.season,
+          weather: nextCal.weather,
+          festival: nextCal.festival,
+          autoCycle: nextCal.autoCycle,
+          rainIntensity: nextCal.rainIntensity,
+        });
+      }
     }
 
-    const timeState = gameState.getSnapshot().time;
+    const snap = gameState.getSnapshot();
+    const timeState = snap.time;
+    const calendarWeather = snap.calendarWeather;
+    const effectiveWaterLevel = getEffectiveWaterLevel(calendarWeather.floodActive);
     const nightFactor = atmosphere.getNightFactor();
 
-    // Update world & atmosphere
+    // Update atmosphere, world, and living wildlife
     const pPosBefore = player.getPosition();
-    atmosphere.update(dt, elapsedSec, pPosBefore, timeState);
-    worldManager.update(dt, elapsedSec, pPosBefore, timeState);
+    atmosphere.update(
+      dt,
+      elapsedSec,
+      pPosBefore,
+      timeState,
+      calendarWeather,
+      player.getIsSheltered(),
+    );
+    worldManager.update(
+      dt,
+      elapsedSec,
+      pPosBefore,
+      timeState,
+      calendarWeather,
+      calendarWeather.floodActive,
+    );
+    wildlife.update(
+      dt,
+      elapsedSec,
+      pPosBefore,
+      nightFactor,
+      effectiveWaterLevel > WATER_LEVEL + 0.1,
+    );
 
     // Build light NPC separation colliders so player doesn't walk inside NPCs
     const npcSnapsPre = npcManager.getNpcSnapshots();
@@ -856,7 +1415,7 @@ function bootstrap(): void {
       radius: 0.45,
     }));
 
-    // Update player & NPCs against unified CollisionWorld
+    // Update player & NPCs against unified CollisionWorld + live effectiveWaterLevel
     player.update(
       dt,
       elapsedSec,
@@ -864,6 +1423,7 @@ function bootstrap(): void {
       nightFactor,
       npcColliders,
       collisionWorld,
+      effectiveWaterLevel,
     );
     const pPos = player.getPosition();
     const pYaw = player.getYaw();
@@ -882,6 +1442,9 @@ function bootstrap(): void {
       const nearest = getNearestLandmark(pPos.x, pPos.z);
       if (nearest.distance <= nearest.landmark.radius) {
         gameState.setCurrentLandmark(nearest.landmark.id);
+        if (nearest.landmark.id !== lastPriceLandmarkId) {
+          refreshLifestyleUiData();
+        }
         if (nearest.distance <= nearest.landmark.radius * 0.65) {
           gameState.discoverLandmark(nearest.landmark.id);
         }
@@ -993,12 +1556,35 @@ function bootstrap(): void {
     getNpcCount: () => npcManager.getNpcSnapshots().length,
     getLandmarkCount: () => LANDMARKS.length,
     getColliderCount: () => collisionWorld.getCount(),
+    getInteriorCount: () => INTERIOR_BUILDINGS.length,
+    getBridgeCount: () => BRIDGES.length,
+    getWildlifeCount: () => wildlife.getWildlifeCount(),
+    getTravelerCount: () =>
+      npcManager.getNpcSnapshots().filter((n) => TRAVELER_ID_SET.has(n.id)).length,
     getCameraMode: () => cameraRig.getViewMode(),
     setCameraMode: (mode: CameraViewMode) => {
       applyCameraMode(mode);
     },
-    getActiveGuideMarkers: () => latestGuideMarkers,
+    getVehicleMode: () => player.getVehicleMode(),
+    setVehicleMode: (mode: VehicleMode) => selectVehicle(mode),
+    unlockAllVehiclesForTest: () => {
+      for (const mode of ALL_VEHICLE_MODES) {
+        gameState.unlockVehicle(mode);
+      }
+    },
     isPlayerSitting: () => player.isSitting(),
+    isPlayerSwimming: () => player.getIsSwimming(),
+    isPlayerSheltered: () => player.getIsSheltered(),
+    getEffectiveWaterLevel: () =>
+      getEffectiveWaterLevel(gameState.getSnapshot().calendarWeather.floodActive),
+    setWeatherMood: (partial: Partial<CalendarWeatherState>) => {
+      applyWeatherMood(partial);
+    },
+    openActivity: (activity: ActivityModalKind) => {
+      refreshLifestyleUiData();
+      gameState.openActivity(activity);
+    },
+    getActiveGuideMarkers: () => latestGuideMarkers,
     getActiveConversations: () => npcManager.getActiveConversations(player.getPosition()),
     getWorldCounts: () => worldManager.getDebugCounts(),
     getAudioEnergy: () => audio.getAudioEnergy(),
@@ -1063,6 +1649,7 @@ function bootstrap(): void {
     audio.dispose();
     cameraRig.dispose();
     player.dispose();
+    wildlife.dispose();
     worldManager.dispose();
     atmosphere.dispose();
     renderer.dispose();

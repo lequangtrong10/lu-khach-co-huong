@@ -17,6 +17,10 @@ const NPC_CREST_COLORS: Record<NpcId, string> = {
   minh_khoi: '#5d4a78',
   co_dao: '#b8546e',
   cu_do: '#6d5440',
+  ong_dia: '#b47b2b',
+  ba_chu_tro: '#8f4432',
+  thuong_nhan_ha: '#2f6d7e',
+  tram_truong: '#3b6a46',
 };
 
 function getSpeakerInitial(name: string): string {

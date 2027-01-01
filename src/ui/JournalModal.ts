@@ -1,19 +1,32 @@
-import type {
-  CollectibleKind,
-  GameStateSnapshot,
-  LandmarkId,
-  NpcId,
-  NpcRuntimeSnapshot,
-  QuestDef,
-  QuestStatus,
+import {
+  ALL_GEAR_IDS,
+  ALL_RECIPE_IDS,
+  ALL_TRADE_GOOD_IDS,
+  ALL_VEHICLE_MODES,
+  type CaDaoEntry,
+  type CollectibleKind,
+  type GameStateSnapshot,
+  type GearId,
+  type LandmarkDef,
+  type NpcId,
+  type NpcRuntimeSnapshot,
+  type QuestDef,
+  type QuestStatus,
+  type RecipeId,
+  type RegionalMusicStyle,
+  type TradeGoodId,
+  type VehicleMode,
 } from '../types';
-import { COLLECTIBLES, LANDMARKS, getNearestLandmark } from '../world/TerrainHeight';
+import { COLLECTIBLES, LANDMARKS } from '../world/TerrainHeight';
+import { DEFAULT_GEAR_ITEMS, DEFAULT_RECIPES, DEFAULT_TRADE_GOODS } from './ActivityModal';
 
 export interface JournalModalCallbacks {
   onClose: () => void;
+  onEatDish?: (id: RecipeId) => void;
+  onSetMusicStyle?: (style: RegionalMusicStyle) => void;
 }
 
-type JournalTab = 'quests' | 'landmarks' | 'stats';
+type JournalTab = 'quests' | 'landmarks' | 'sketches' | 'inventory' | 'music';
 
 const STORY_NPC_NAMES: Record<string, string> = {
   bac_nam: 'Bác Năm',
@@ -26,7 +39,31 @@ const STORY_NPC_NAMES: Record<string, string> = {
   minh_khoi: 'Minh Khôi',
   co_dao: 'Cô Đào',
   cu_do: 'Cụ Đồ',
+  ong_dia: 'Ông Địa',
+  ba_chu_tro: 'Bà Chủ Trọ',
+  thuong_nhan_ha: 'Thương Nhân Hà',
+  tram_truong: 'Trạm Trưởng',
 };
+
+const VEHICLE_LABELS_VI: Record<VehicleMode, string> = {
+  foot: 'Đi bộ',
+  horse: 'Ngựa trạm',
+  ox_cart: 'Xe bò',
+  sampan: 'Thuyền tam bản',
+  sailboat: 'Thuyền buồm gỗ',
+};
+
+const MUSIC_STYLES: ReadonlyArray<{
+  id: RegionalMusicStyle;
+  titleVi: string;
+  descVi: string;
+}> = [
+  { id: 'auto', titleVi: 'Tự động theo vùng miền', descVi: 'Âm nhạc tự hòa quyện khi bạn đi qua Bắc – Trung – Nam & non ngàn.' },
+  { id: 'dan_tranh_bac', titleVi: 'Đàn Tranh Bắc Bộ', descVi: 'Âm sắc trong trẻo gợi nhớ đồng bằng Bắc Bộ và đình làng cổ.' },
+  { id: 'sao_truc_nui', titleVi: 'Sáo Trúc Núi Rừng', descVi: 'Giai điệu réo rắt thanh thoát giữa rừng trúc, thác bạc và đèo mây.' },
+  { id: 'dan_nguyet_hue', titleVi: 'Đàn Nguyệt Cố Đô', descVi: 'Nét nhạc trầm ấm sâu lắng bên nhà rường, Sông Hương và phố cổ.' },
+  { id: 'don_ca_nam', titleVi: 'Đờn Ca Tài Tử Nam Bộ', descVi: 'Điệu nhạc phóng khoáng, ngọt ngào giữa sông nước chợ nổi miền Tây.' },
+];
 
 const QUEST_STATUS_LABEL: Record<QuestStatus, string> = {
   available: 'Chưa nhận',
@@ -41,6 +78,16 @@ const QUEST_STATUS_ORDER: Record<QuestStatus, number> = {
   completed: 2,
   available: 3,
 };
+
+const TRADE_GOOD_LABEL_MAP = new Map<TradeGoodId, string>(
+  DEFAULT_TRADE_GOODS.map((g) => [g.id, g.nameVi]),
+);
+const GEAR_LABEL_MAP = new Map<GearId, { name: string; effect: string }>(
+  DEFAULT_GEAR_ITEMS.map((g) => [g.id, { name: g.nameVi, effect: g.effectVi }]),
+);
+const RECIPE_MAP = new Map<RecipeId, { name: string; restore: number }>(
+  DEFAULT_RECIPES.map((r) => [r.id, { name: r.nameVi, restore: r.staminaRestore }]),
+);
 
 function formatPlayTime(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
@@ -63,6 +110,7 @@ export class JournalModal {
 
   private activeTab: JournalTab = 'quests';
   private questDefs: readonly QuestDef[] = [];
+  private caDaoCatalog: readonly CaDaoEntry[] = [];
   private lastSnapshot: GameStateSnapshot | null = null;
   private npcNames = new Map<NpcId, string>();
   private lastNpcs: NpcRuntimeSnapshot[] = [];
@@ -86,7 +134,6 @@ export class JournalModal {
     const panel = document.createElement('div');
     panel.className = 'lk-modal-panel lk-journal-panel';
 
-    // Header
     const header = document.createElement('div');
     header.className = 'lk-modal-header';
 
@@ -96,23 +143,22 @@ export class JournalModal {
     const title = document.createElement('h2');
     title.id = 'lk-journal-title';
     title.className = 'lk-modal-title';
-    title.textContent = 'Nhật ký Lữ Khách';
+    title.textContent = 'Sổ Tay Dư Địa Chí';
     const subtitle = document.createElement('div');
     subtitle.className = 'lk-modal-subtitle';
-    subtitle.textContent = 'Ghi chép những cuộc gặp gỡ, miền đất và kỷ niệm cố hương';
+    subtitle.textContent = 'Nhiệm vụ, 24 địa danh, ký họa, ca dao, hành trang & âm nhạc ba miền';
     titleWrap.append(title, subtitle);
     titleGroup.appendChild(titleWrap);
 
     this.closeBtn = document.createElement('button');
     this.closeBtn.type = 'button';
     this.closeBtn.className = 'lk-close-btn';
-    this.closeBtn.setAttribute('aria-label', 'Đóng nhật ký');
+    this.closeBtn.setAttribute('aria-label', 'Đóng sổ tay');
     this.closeBtn.textContent = '×';
     this.closeBtn.addEventListener('click', () => this.callbacks.onClose());
 
     header.append(titleGroup, this.closeBtn);
 
-    // Tabs
     const tabBar = document.createElement('div');
     tabBar.className = 'lk-tabs';
     tabBar.setAttribute('role', 'tablist');
@@ -120,7 +166,9 @@ export class JournalModal {
     const tabs: ReadonlyArray<{ id: JournalTab; label: string }> = [
       { id: 'quests', label: 'Nhiệm vụ' },
       { id: 'landmarks', label: 'Địa danh' },
-      { id: 'stats', label: 'Hành trình' },
+      { id: 'sketches', label: 'Ký họa & Ca dao' },
+      { id: 'inventory', label: 'Hành trang' },
+      { id: 'music', label: 'Âm nhạc' },
     ];
     for (const t of tabs) {
       const btn = document.createElement('button');
@@ -153,6 +201,11 @@ export class JournalModal {
   setQuestDefs(defs: readonly QuestDef[]): void {
     this.questDefs = defs;
     if (this.openState) this.renderBody();
+  }
+
+  setCaDaoCatalog(entries: readonly CaDaoEntry[]): void {
+    this.caDaoCatalog = entries;
+    if (this.openState && this.activeTab === 'sketches') this.renderBody();
   }
 
   updateNpcs(npcs: NpcRuntimeSnapshot[]): void {
@@ -200,12 +253,22 @@ export class JournalModal {
     if (!snapshot) return;
     this.bodyEl.innerHTML = '';
 
-    if (this.activeTab === 'quests') {
-      this.renderQuestsTab(snapshot);
-    } else if (this.activeTab === 'landmarks') {
-      this.renderLandmarksTab(snapshot);
-    } else {
-      this.renderStatsTab(snapshot);
+    switch (this.activeTab) {
+      case 'quests':
+        this.renderQuestsTab(snapshot);
+        break;
+      case 'landmarks':
+        this.renderLandmarksTab(snapshot);
+        break;
+      case 'sketches':
+        this.renderSketchesTab(snapshot);
+        break;
+      case 'inventory':
+        this.renderInventoryTab(snapshot);
+        break;
+      case 'music':
+        this.renderMusicTab(snapshot);
+        break;
     }
   }
 
@@ -223,6 +286,14 @@ export class JournalModal {
       const sb = snapshot.quests[b.id]?.status ?? 'available';
       return QUEST_STATUS_ORDER[sa] - QUEST_STATUS_ORDER[sb];
     });
+
+    const summary = document.createElement('div');
+    summary.className = 'lk-activity-banner is-jade';
+    const completedCount = this.questDefs.filter(
+      (d) => snapshot.quests[d.id]?.status === 'completed',
+    ).length;
+    summary.textContent = `Tiến độ nhiệm vụ: ${completedCount} / ${this.questDefs.length} hoàn thành`;
+    this.bodyEl.appendChild(summary);
 
     const grid = document.createElement('div');
     grid.className = 'lk-card-grid';
@@ -299,41 +370,137 @@ export class JournalModal {
   }
 
   private renderLandmarksTab(snapshot: GameStateSnapshot): void {
-    const grid = document.createElement('div');
-    grid.className = 'lk-card-grid';
+    const groups: ReadonlyArray<{ label: string; items: LandmarkDef[] }> = [
+      {
+        label: 'Miền Bắc & Non Ngàn',
+        items: LANDMARKS.filter((l) => l.region === 'north' || (l.region === 'mountain' && l.position.z < 50)),
+      },
+      {
+        label: 'Miền Trung & Đèo Mây',
+        items: LANDMARKS.filter((l) => l.region === 'central' || (l.region === 'mountain' && l.position.z >= 50)),
+      },
+      {
+        label: 'Miền Nam & Vịnh Biển Ngọc',
+        items: LANDMARKS.filter((l) => l.region === 'south'),
+      },
+    ];
 
-    for (const lm of LANDMARKS) {
-      const discovered = snapshot.discoveredLandmarks.includes(lm.id);
-      const card = document.createElement('article');
-      card.className = 'lk-landmark-card';
+    const summary = document.createElement('div');
+    summary.className = 'lk-activity-banner is-jade';
+    summary.textContent = `Đã đặt chân tới ${snapshot.discoveredLandmarks.length} / ${LANDMARKS.length} địa danh khắp dải đất Thiên Lý.`;
+    this.bodyEl.appendChild(summary);
 
-      const head = document.createElement('div');
-      head.className = 'lk-card-head';
+    for (const group of groups) {
+      const section = document.createElement('section');
+      section.className = 'lk-settings-section';
       const title = document.createElement('h3');
-      title.className = 'lk-card-title';
-      title.textContent = discovered ? lm.nameVi : 'Chưa đặt chân đến';
-      const badge = document.createElement('span');
-      badge.className = discovered
-        ? 'lk-status-pill is-completed'
-        : 'lk-status-pill is-available';
-      badge.textContent = discovered ? 'Đã khám phá' : 'Chưa rõ';
-      head.append(title, badge);
+      title.className = 'lk-section-title';
+      title.textContent = `${group.label} (${group.items.filter((i) => snapshot.discoveredLandmarks.includes(i.id)).length}/${group.items.length})`;
+      section.appendChild(title);
 
-      const meta = document.createElement('div');
-      meta.className = 'lk-card-meta';
-      meta.textContent = discovered ? lm.subtitleVi : 'Hãy lắng nghe gió trời để tìm lối';
+      const grid = document.createElement('div');
+      grid.className = 'lk-card-grid';
+      for (const lm of group.items) {
+        const discovered = snapshot.discoveredLandmarks.includes(lm.id);
+        const card = document.createElement('article');
+        card.className = 'lk-landmark-card';
 
-      const desc = document.createElement('p');
-      desc.className = 'lk-card-desc';
-      desc.textContent = discovered
-        ? lm.descriptionVi
-        : 'Trang giấy này vẫn còn bỏ ngỏ, đợi dấu chân lữ khách ghé qua.';
+        const head = document.createElement('div');
+        head.className = 'lk-card-head';
+        const lTitle = document.createElement('h4');
+        lTitle.className = 'lk-card-title';
+        lTitle.textContent = discovered ? lm.nameVi : 'Chưa đặt chân đến';
+        const badge = document.createElement('span');
+        badge.className = discovered ? 'lk-status-pill is-completed' : 'lk-status-pill is-available';
+        badge.textContent = discovered ? 'Đã khám phá' : 'Chưa rõ';
+        head.append(lTitle, badge);
 
-      card.append(head, meta, desc);
-      grid.appendChild(card);
+        const meta = document.createElement('div');
+        meta.className = 'lk-card-meta';
+        meta.textContent = discovered ? lm.subtitleVi : 'Hãy lắng nghe gió trời để tìm lối';
+
+        const desc = document.createElement('p');
+        desc.className = 'lk-card-desc';
+        desc.textContent = discovered
+          ? lm.descriptionVi
+          : 'Trang giấy này vẫn còn bỏ ngỏ, đợi dấu chân lữ khách ghé qua.';
+
+        card.append(head, meta, desc);
+        grid.appendChild(card);
+      }
+      section.appendChild(grid);
+      this.bodyEl.appendChild(section);
     }
+  }
 
-    this.bodyEl.appendChild(grid);
+  private renderSketchesTab(snapshot: GameStateSnapshot): void {
+    // 1. Sketches section
+    const skSec = document.createElement('section');
+    skSec.className = 'lk-settings-section';
+    const skTitle = document.createElement('h3');
+    skTitle.className = 'lk-section-title';
+    skTitle.textContent = `Bức ký họa phong cảnh (${snapshot.sketchedLandmarks.length}/${LANDMARKS.length})`;
+    skSec.appendChild(skTitle);
+
+    if (snapshot.sketchedLandmarks.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'lk-empty-note';
+      empty.textContent = 'Nhấn [K] tại các điểm ngắm cảnh để phác họa bức tranh thủy mặc đầu tiên.';
+      skSec.appendChild(empty);
+    } else {
+      const grid = document.createElement('div');
+      grid.className = 'lk-card-grid';
+      for (const lmId of snapshot.sketchedLandmarks) {
+        const lm = LANDMARKS.find((l) => l.id === lmId);
+        const card = document.createElement('article');
+        card.className = 'lk-landmark-card';
+        const title = document.createElement('h4');
+        title.className = 'lk-card-title';
+        title.textContent = lm?.nameVi ?? lmId;
+        const sub = document.createElement('p');
+        sub.className = 'lk-card-desc';
+        sub.textContent = lm?.subtitleVi ?? 'Đã lưu vào tập tranh ký họa.';
+        card.append(title, sub);
+        grid.appendChild(card);
+      }
+      skSec.appendChild(grid);
+    }
+    this.bodyEl.appendChild(skSec);
+
+    // 2. Ca dao collection section (out of 16 poems)
+    const caSec = document.createElement('section');
+    caSec.className = 'lk-settings-section';
+    const caTitle = document.createElement('h3');
+    caTitle.className = 'lk-section-title';
+    const totalPoems = Math.max(16, this.caDaoCatalog.length);
+    caTitle.textContent = `Kho tàng Ca dao & Thơ cổ (${snapshot.collectedCaDaoIds.length}/${totalPoems})`;
+    caSec.appendChild(caTitle);
+
+    if (snapshot.collectedCaDaoIds.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'lk-empty-note';
+      empty.textContent = 'Đọc bia thơ, xin xăm hoặc trò chuyện cùng cư dân để sưu tầm ca dao ba miền.';
+      caSec.appendChild(empty);
+    } else {
+      const grid = document.createElement('div');
+      grid.className = 'lk-card-grid';
+      const catalogMap = new Map(this.caDaoCatalog.map((c) => [c.id, c]));
+      for (const id of snapshot.collectedCaDaoIds) {
+        const entry = catalogMap.get(id);
+        const card = document.createElement('article');
+        card.className = 'lk-quest-card is-ready';
+        const title = document.createElement('h4');
+        title.className = 'lk-card-title';
+        title.textContent = entry?.titleVi ?? `Câu ca dao #${id}`;
+        const lines = document.createElement('pre');
+        lines.className = 'lk-fortune-verse';
+        lines.textContent = entry?.linesVi ?? 'Đã sưu tầm vào sổ tay.';
+        card.append(title, lines);
+        grid.appendChild(card);
+      }
+      caSec.appendChild(grid);
+    }
+    this.bodyEl.appendChild(caSec);
   }
 
   private countKind(snapshot: GameStateSnapshot, kind: CollectibleKind): { got: number; total: number } {
@@ -348,29 +515,23 @@ export class JournalModal {
     return { got, total };
   }
 
-  private renderStatsTab(snapshot: GameStateSnapshot): void {
+  private renderInventoryTab(snapshot: GameStateSnapshot): void {
+    // 1. Vital tiles
     const sen = this.countKind(snapshot, 'hoa_sen');
     const thao = this.countKind(snapshot, 'thao_duoc');
     const chuong = this.countKind(snapshot, 'chuong_gio');
     const go = this.countKind(snapshot, 'go_khac');
 
     const tiles: ReadonlyArray<{ label: string; value: string }> = [
-      { label: 'Địa danh đã khám phá', value: `${snapshot.discoveredLandmarks.length}/${LANDMARKS.length}` },
-      { label: 'Hoa sen', value: `${sen.got}/${sen.total}` },
-      { label: 'Thảo dược', value: `${thao.got}/${thao.total}` },
-      { label: 'Chuông gió', value: `${chuong.got}/${chuong.total}` },
-      { label: 'Gỗ khắc', value: `${go.got}/${go.total}` },
-      { label: 'Hương đã thắp', value: String(snapshot.incenseLitCount) },
-      { label: 'Lần đánh trống', value: String(snapshot.drumsPlayedCount) },
-      { label: 'Điều ước thác bạc', value: String(snapshot.wishesMadeCount) },
-      { label: 'Bài thơ đã đọc', value: String(snapshot.poemsReadCount) },
-      { label: 'Lần nghỉ ngồi', value: String(snapshot.seatsRestedCount) },
-      { label: 'Lần thỉnh Đại Hồng Chung', value: String(snapshot.bellRungCount) },
-      { label: 'Trò chuyện NPC đã nghe', value: String(snapshot.npcChatsWitnessed) },
+      { label: 'Tiền đồng', value: `🪙 ${snapshot.coins}` },
+      { label: 'Thể lực', value: `${Math.round(snapshot.stamina)}/100` },
+      { label: 'Phương tiện mở khóa', value: `${snapshot.unlockedVehicles.length}/${ALL_VEHICLE_MODES.length}` },
+      { label: 'Pháp khí sở hữu', value: `${snapshot.ownedGear.length}/${ALL_GEAR_IDS.length}` },
+      { label: 'Kỷ vật cố hương', value: `${snapshot.collectedIds.length}/${COLLECTIBLES.length}` },
+      { label: 'Cư dân hiện diện', value: this.lastNpcs.length > 0 ? `${this.lastNpcs.length}` : '105' },
       { label: 'Ảnh đã chụp', value: String(snapshot.photosTaken) },
       { label: 'Thời gian dạo bước', value: formatPlayTime(snapshot.playTimeSec) },
     ];
-
     const grid = document.createElement('div');
     grid.className = 'lk-stats-grid';
     for (const t of tiles) {
@@ -385,51 +546,141 @@ export class JournalModal {
       tile.append(val, lbl);
       grid.appendChild(tile);
     }
-
     this.bodyEl.appendChild(grid);
 
-    // Regional NPC summary across Đại Thung Lũng
-    const regionSection = document.createElement('section');
-    regionSection.className = 'lk-journal-region-section';
+    // 2. Dishes with quick Eat button
+    const dishSec = document.createElement('section');
+    dishSec.className = 'lk-journal-region-section';
+    const dishTitle = document.createElement('h3');
+    dishTitle.className = 'lk-section-title';
+    dishTitle.textContent = 'Món ăn mang theo';
+    dishSec.appendChild(dishTitle);
 
-    const regionTitle = document.createElement('h3');
-    regionTitle.className = 'lk-section-title';
-    const titleSpan = document.createElement('span');
-    titleSpan.textContent = 'Cư dân Đại Thung Lũng';
-    const totalSpan = document.createElement('span');
-    totalSpan.className = 'lk-region-total';
-    const npcCount = this.lastNpcs.length;
-    totalSpan.textContent = npcCount > 0 ? `${npcCount} người` : '50 cư dân / 10 vùng';
-    regionTitle.append(titleSpan, totalSpan);
-    regionSection.appendChild(regionTitle);
-
-    const regionCounts = new Map<LandmarkId, number>();
-    for (const lm of LANDMARKS) {
-      regionCounts.set(lm.id, 0);
-    }
-    for (const npc of this.lastNpcs) {
-      const { landmark } = getNearestLandmark(npc.position.x, npc.position.z);
-      regionCounts.set(landmark.id, (regionCounts.get(landmark.id) ?? 0) + 1);
-    }
-
-    const regionGrid = document.createElement('div');
-    regionGrid.className = 'lk-region-grid';
-    for (const lm of LANDMARKS) {
-      const discovered = snapshot.discoveredLandmarks.includes(lm.id);
+    const dishGrid = document.createElement('div');
+    dishGrid.className = 'lk-region-grid';
+    let hasDishes = false;
+    for (const rId of ALL_RECIPE_IDS) {
+      const qty = snapshot.inventoryDishes[rId] ?? 0;
+      if (qty <= 0) continue;
+      hasDishes = true;
+      const info = RECIPE_MAP.get(rId);
       const chip = document.createElement('div');
-      chip.className = discovered ? 'lk-region-chip' : 'lk-region-chip is-locked';
-      const name = document.createElement('span');
-      name.className = 'lk-region-name';
-      name.textContent = discovered ? lm.nameVi : 'Chưa đặt chân đến';
-      const count = document.createElement('strong');
-      count.className = 'lk-region-count';
-      const c = regionCounts.get(lm.id) ?? 0;
-      count.textContent = npcCount > 0 ? `${c}` : '—';
-      chip.append(name, count);
-      regionGrid.appendChild(chip);
+      chip.className = 'lk-inventory-chip';
+      const txt = document.createElement('div');
+      const name = document.createElement('strong');
+      name.textContent = `${info?.name ?? rId} ×${qty}`;
+      const sub = document.createElement('span');
+      sub.textContent = `+${info?.restore ?? 35} thể lực`;
+      txt.append(name, sub);
+
+      const eatBtn = document.createElement('button');
+      eatBtn.type = 'button';
+      eatBtn.className = 'lk-btn lk-btn-primary lk-btn-compact';
+      eatBtn.textContent = 'Ăn';
+      eatBtn.addEventListener('click', () => this.callbacks.onEatDish?.(rId));
+      chip.append(txt, eatBtn);
+      dishGrid.appendChild(chip);
     }
-    regionSection.appendChild(regionGrid);
-    this.bodyEl.appendChild(regionSection);
+    if (!hasDishes) {
+      const note = document.createElement('div');
+      note.className = 'lk-card-meta';
+      note.textContent = 'Chưa có món ăn trong túi. Hãy ghé bếp lửa để nấu!';
+      dishSec.appendChild(note);
+    } else {
+      dishSec.appendChild(dishGrid);
+    }
+    this.bodyEl.appendChild(dishSec);
+
+    // 3. Trade Goods, Gear & Vehicles
+    const invSec = document.createElement('section');
+    invSec.className = 'lk-journal-region-section';
+    const invTitle = document.createElement('h3');
+    invTitle.className = 'lk-section-title';
+    invTitle.textContent = 'Đặc sản, Hành trang & Phương tiện';
+    invSec.appendChild(invTitle);
+
+    const chipGrid = document.createElement('div');
+    chipGrid.className = 'lk-region-grid';
+    for (const v of snapshot.unlockedVehicles) {
+      const chip = document.createElement('div');
+      chip.className = 'lk-region-chip';
+      const n = document.createElement('span');
+      n.textContent = VEHICLE_LABELS_VI[v];
+      const tag = document.createElement('strong');
+      tag.className = 'lk-region-count';
+      tag.textContent = snapshot.vehicleMode === v ? 'Đang dùng' : 'Đã mở';
+      chip.append(n, tag);
+      chipGrid.appendChild(chip);
+    }
+    for (const gId of snapshot.ownedGear) {
+      const info = GEAR_LABEL_MAP.get(gId);
+      const chip = document.createElement('div');
+      chip.className = 'lk-region-chip';
+      const n = document.createElement('span');
+      n.textContent = info?.name ?? gId;
+      const tag = document.createElement('strong');
+      tag.className = 'lk-region-count';
+      tag.textContent = 'Pháp khí';
+      chip.append(n, tag);
+      chipGrid.appendChild(chip);
+    }
+    for (const goodId of ALL_TRADE_GOOD_IDS) {
+      const qty = snapshot.inventoryGoods[goodId] ?? 0;
+      if (qty <= 0) continue;
+      const chip = document.createElement('div');
+      chip.className = 'lk-region-chip';
+      const n = document.createElement('span');
+      n.textContent = TRADE_GOOD_LABEL_MAP.get(goodId) ?? goodId;
+      const tag = document.createElement('strong');
+      tag.className = 'lk-region-count';
+      tag.textContent = `×${qty}`;
+      chip.append(n, tag);
+      chipGrid.appendChild(chip);
+    }
+    invSec.appendChild(chipGrid);
+
+    const collectLine = document.createElement('div');
+    collectLine.className = 'lk-card-meta';
+    collectLine.style.marginTop = '10px';
+    collectLine.textContent = `Kỷ vật: Hoa sen ${sen.got}/${sen.total} · Thảo dược ${thao.got}/${thao.total} · Chuông gió ${chuong.got}/${chuong.total} · Gỗ khắc ${go.got}/${go.total}`;
+    invSec.appendChild(collectLine);
+    this.bodyEl.appendChild(invSec);
+  }
+
+  private renderMusicTab(snapshot: GameStateSnapshot): void {
+    const info = document.createElement('div');
+    info.className = 'lk-activity-banner is-jade';
+    info.textContent = 'Chọn điệu nhạc truyền thống đồng hành cùng chuyến du hành Thiên Lý Việt Nam.';
+    this.bodyEl.appendChild(info);
+
+    const list = document.createElement('div');
+    list.className = 'lk-music-list';
+    for (const style of MUSIC_STYLES) {
+      const active = snapshot.musicStyle === style.id;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = active ? 'lk-music-card is-active' : 'lk-music-card';
+      btn.setAttribute('aria-pressed', String(active));
+      const head = document.createElement('div');
+      head.className = 'lk-card-head';
+      const title = document.createElement('strong');
+      title.className = 'lk-card-title';
+      title.textContent = style.titleVi;
+      const pill = document.createElement('span');
+      pill.className = active ? 'lk-status-pill is-completed' : 'lk-status-pill is-available';
+      pill.textContent = active ? 'Đang phát' : 'Chọn nghe';
+      head.append(title, pill);
+
+      const desc = document.createElement('div');
+      desc.className = 'lk-card-desc';
+      desc.textContent = style.descVi;
+      btn.append(head, desc);
+      btn.addEventListener('click', () => {
+        this.callbacks.onSetMusicStyle?.(style.id);
+      });
+      list.appendChild(btn);
+    }
+    this.bodyEl.appendChild(list);
   }
 
   dispose(): void {

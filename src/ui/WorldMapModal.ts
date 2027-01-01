@@ -8,13 +8,15 @@ import {
   type Vec3,
 } from '../types';
 import {
-  BRIDGE_SPEC,
+  BRIDGES,
+  COAST_START_Z,
   COLLECTIBLES,
+  FORDS,
   LANDMARKS,
   ROADS,
   WATERFALL_SPEC,
   WATER_LEVEL,
-  WHARF_SPEC,
+  WHARVES,
   WORLD_HALF_SIZE,
   getGroundedPos,
   getRiverDistance,
@@ -67,7 +69,8 @@ function lerp(a: number, b: number, t: number): number {
 
 /**
  * Renders an offline painted-parchment / jade topographic base canvas of the
- * 800m×800m Đại Thung Lũng world once for reuse in both the mini-map and full world map.
+ * 1200m×1200m Thiên Lý Việt Nam world (North emerald -> Central amber -> South delta -> coastal bay)
+ * once for reuse in both the mini-map and full world map.
  */
 export function renderTerrainBaseCanvas(size: number): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
@@ -85,6 +88,10 @@ export function renderTerrainBaseCanvas(size: number): HTMLCanvasElement {
 
   for (let py = 0; py < size; py++) {
     const wz = ((py + 0.5) / size) * WORLD_SPAN - WORLD_HALF_SIZE;
+    const isCoastZone = smoothstep(COAST_START_Z - 32, COAST_START_Z + 12, wz);
+    const northToCentral = smoothstep(-160, 20, wz);
+    const centralToSouth = smoothstep(140, 260, wz);
+
     for (let px = 0; px < size; px++) {
       const wx = ((px + 0.5) / size) * WORLD_SPAN - WORLD_HALF_SIZE;
       const h = getTerrainHeight(wx, wz);
@@ -103,95 +110,99 @@ export function renderTerrainBaseCanvas(size: number): HTMLCanvasElement {
         continue;
       }
 
-      if (h <= WATER_LEVEL || riverDist < riverHalfW - 0.5) {
-        const depthT = Math.min(1, Math.max(0, (WATER_LEVEL - h) / 2.6));
-        data[idx] = clampByte(72 - depthT * 20);
-        data[idx + 1] = clampByte(132 - depthT * 24);
-        data[idx + 2] = clampByte(130 - depthT * 12);
+      // Open turquoise southern coastal bay (z > COAST_START_Z) and winding river
+      const isWater = h <= WATER_LEVEL || riverDist < riverHalfW - 0.5;
+      if (isWater) {
+        const depthT = Math.min(1, Math.max(0, (WATER_LEVEL - h) / 3.2));
+        const bayMix = smoothstep(COAST_START_Z - 14, COAST_START_Z + 45, wz);
+        const rWater = lerp(70 - depthT * 20, 44 - depthT * 14, bayMix);
+        const gWater = lerp(132 - depthT * 24, 162 - depthT * 22, bayMix);
+        const bWater = lerp(130 - depthT * 12, 178 - depthT * 10, bayMix);
+        data[idx] = clampByte(rWater);
+        data[idx + 1] = clampByte(gWater);
+        data[idx + 2] = clampByte(bWater);
         data[idx + 3] = 255;
         continue;
       }
 
-      // Base meadow tone with smooth feathered radial biome blending (hand-painted look)
-      let r = 124;
-      let g = 146;
-      let b = 98;
+      // Regional palette progression: North lush emerald -> Central golden/amber -> South river delta
+      let r = lerp(lerp(104, 174, northToCentral), 116, centralToSouth);
+      let g = lerp(lerp(142, 154, northToCentral), 156, centralToSouth);
+      let b = lerp(lerp(96, 102, northToCentral), 98, centralToSouth);
 
       const organicWarp =
-        Math.sin(wx * 0.036 + wz * 0.025) * 9 + Math.cos(wx * 0.022 - wz * 0.04) * 6;
+        Math.sin(wx * 0.028 + wz * 0.021) * 11 + Math.cos(wx * 0.018 - wz * 0.032) * 8;
+
+      // Sandy southern beach shoreline
+      const beachW = isCoastZone * (1 - smoothstep(WATER_LEVEL + 0.1, WATER_LEVEL + 4.2, h));
+      r = lerp(r, 224, beachW * 0.85);
+      g = lerp(g, 204, beachW * 0.85);
+      b = lerp(b, 152, beachW * 0.85);
 
       // Riverbank sandy reed blend
-      const bankW = 1 - smoothstep(riverHalfW - 0.5, riverHalfW + 13, riverDist);
-      r = lerp(r, 170, bankW * 0.72);
-      g = lerp(g, 160, bankW * 0.72);
-      b = lerp(b, 122, bankW * 0.72);
+      const bankW = 1 - smoothstep(riverHalfW - 0.5, riverHalfW + 14, riverDist);
+      r = lerp(r, 176, bankW * 0.68);
+      g = lerp(g, 164, bankW * 0.68);
+      b = lerp(b, 122, bankW * 0.68);
 
-      // Village warm clearing (lang_an_yen: 0, 0)
-      const villageW = 1 - smoothstep(20, 58, Math.hypot(wx, wz) + organicWarp * 0.7);
-      r = lerp(r, 168, villageW);
-      g = lerp(g, 158, villageW);
-      b = lerp(b, 118, villageW);
+      // Highlight key biomes softly around their real 1200m landmark coords
+      const riceW = 1 - smoothstep(26, 76, Math.hypot(wx + 140, wz + 185) + organicWarp);
+      r = lerp(r, 204, riceW * 0.85);
+      g = lerp(g, 176, riceW * 0.85);
+      b = lerp(b, 88, riceW * 0.85);
 
-      // Market plaza warm terracotta-ochre (cho_phien: 165, -20)
-      const marketW = 1 - smoothstep(18, 50, Math.hypot(wx - 165, wz + 20) + organicWarp * 0.7);
-      r = lerp(r, 188, marketW * 0.9);
-      g = lerp(g, 146, marketW * 0.9);
-      b = lerp(b, 108, marketW * 0.9);
+      const bambooW = 1 - smoothstep(30, 82, Math.hypot(wx + 180, wz + 305) + organicWarp);
+      r = lerp(r, 70, bambooW * 0.9);
+      g = lerp(g, 114, bambooW * 0.9);
+      b = lerp(b, 82, bambooW * 0.9);
 
-      // Golden rice terraces (doi_lua_vang: -125, 72)
-      const riceW = 1 - smoothstep(28, 72, Math.hypot(wx + 125, wz - 72) + organicWarp);
-      r = lerp(r, 200, riceW);
-      g = lerp(g, 172, riceW);
-      b = lerp(b, 92, riceW);
-
-      // Misty bamboo grove (rung_truc_suong: -145, -115)
-      const bambooW = 1 - smoothstep(32, 76, Math.hypot(wx + 145, wz + 115) + organicWarp);
-      r = lerp(r, 76, bambooW);
-      g = lerp(g, 118, bambooW);
-      b = lerp(b, 84, bambooW);
-
-      // Waterfall rocky slate gorge (thac_bac: -220, -18)
-      const waterfallW = 1 - smoothstep(20, 56, Math.hypot(wx + 230, wz + 18) + organicWarp * 0.8);
-      r = lerp(r, 122, waterfallW * 0.78);
-      g = lerp(g, 134, waterfallW * 0.78);
-      b = lerp(b, 128, waterfallW * 0.78);
-
-      // Pink peach orchard (vuon_dao: -185, 195)
-      const peachW = 1 - smoothstep(24, 62, Math.hypot(wx + 185, wz - 195) + organicWarp * 0.85);
+      const peachW = 1 - smoothstep(24, 64, Math.hypot(wx + 200, wz + 15) + organicWarp * 0.85);
       r = lerp(r, 214, peachW * 0.82);
       g = lerp(g, 158, peachW * 0.82);
       b = lerp(b, 166, peachW * 0.82);
 
-      // Hillside temple stone plateau (chua_co_dinh_may: 148, 138)
-      const templeW = 1 - smoothstep(26, 66, Math.hypot(wx - 148, wz - 138) + organicWarp * 0.8);
-      r = lerp(r, 154, templeW);
-      g = lerp(g, 146, templeW);
-      b = lerp(b, 118, templeW);
+      const hoiAnW = 1 - smoothstep(22, 58, Math.hypot(wx - 205, wz - 120) + organicWarp * 0.7);
+      r = lerp(r, 204, hoiAnW * 0.82);
+      g = lerp(g, 154, hoiAnW * 0.82);
+      b = lerp(b, 88, hoiAnW * 0.82);
 
-      // Highland summit (dai_vong_co: -25, 225)
-      const summitW = 1 - smoothstep(26, 70, Math.hypot(wx + 25, wz - 225) + organicWarp * 0.8);
-      r = lerp(r, 150, summitW);
-      g = lerp(g, 144, summitW);
-      b = lerp(b, 132, summitW);
+      const chamW = 1 - smoothstep(20, 52, Math.hypot(wx - 250, wz - 220) + organicWarp * 0.7);
+      r = lerp(r, 176, chamW * 0.75);
+      g = lerp(g, 116, chamW * 0.75);
+      b = lerp(b, 82, chamW * 0.75);
 
-      // Soft organic mountain rim blend (radial + edge hybrid matching 330..400m wall)
+      const marketW = 1 - smoothstep(18, 52, Math.hypot(wx - 150, wz + 190) + organicWarp * 0.7);
+      r = lerp(r, 192, marketW * 0.8);
+      g = lerp(g, 148, marketW * 0.8);
+      b = lerp(b, 108, marketW * 0.8);
+
+      const kilnW = 1 - smoothstep(18, 48, Math.hypot(wx - 240, wz + 250) + organicWarp * 0.7);
+      r = lerp(r, 168, kilnW * 0.72);
+      g = lerp(g, 134, kilnW * 0.72);
+      b = lerp(b, 108, kilnW * 0.72);
+
+      const deltaW = 1 - smoothstep(32, 95, Math.hypot(wx + 95, wz - 285) + organicWarp);
+      r = lerp(r, 108, deltaW * 0.55);
+      g = lerp(g, 152, deltaW * 0.55);
+      b = lerp(b, 88, deltaW * 0.55);
+
+      // Soft organic mountain rim blend (open along southern bay!)
       const rimMetric =
-        Math.max(Math.max(Math.abs(wx), Math.abs(wz)) * 0.96, Math.hypot(wx, wz) * 0.92) +
+        Math.max(Math.max(Math.abs(wx), Math.max(0, -wz)) * 0.96, Math.hypot(wx, Math.min(0, wz)) * 0.9) +
         organicWarp * 1.4;
-      const mountainW = smoothstep(308, 378, rimMetric);
-      r = lerp(r, 94, mountainW);
-      g = lerp(g, 99, mountainW);
-      b = lerp(b, 89, mountainW);
+      const mountainW = smoothstep(465, 575, rimMetric) * (1 - isCoastZone * 0.85);
+      r = lerp(r, 90, mountainW);
+      g = lerp(g, 96, mountainW);
+      b = lerp(b, 86, mountainW);
 
-      // Subtle elevation lighting & contour bands for tactile ink-map feel
-      const elevTint = Math.min(28, Math.max(-18, (h - 6) * 0.82));
-      const contourFrac = ((h * 0.3) % 1 + 1) % 1;
-      const contourDark = h > 2 && h < 58 && contourFrac < 0.055 ? -13 : 0;
+      // Elevation tint, contour ink lines & NW hillshade
+      const elevTint = Math.min(30, Math.max(-18, (h - 6) * 0.72));
+      const contourFrac = (((h * 0.28) % 1) + 1) % 1;
+      const contourDark = h > 2 && h < 66 && contourFrac < 0.05 ? -12 : 0;
 
-      // Soft hillshade using finite difference toward NW sun
-      const hx = getTerrainHeight(wx + 3.0, wz);
-      const hz = getTerrainHeight(wx, wz + 3.0);
-      const shade = Math.max(-22, Math.min(22, (h - hx) * 4.2 + (h - hz) * 3.5));
+      const hx = getTerrainHeight(wx + 3.5, wz);
+      const hz = getTerrainHeight(wx, wz + 3.5);
+      const shade = Math.max(-22, Math.min(22, (h - hx) * 3.8 + (h - hz) * 3.2));
 
       data[idx] = clampByte(r + elevTint + shade + contourDark);
       data[idx + 1] = clampByte(g + elevTint + shade + contourDark);
@@ -203,10 +214,26 @@ export function renderTerrainBaseCanvas(size: number): HTMLCanvasElement {
   ctx.putImageData(img, 0, 0);
 
   // Subtle parchment warm glaze
-  ctx.fillStyle = 'rgba(246, 234, 200, 0.09)';
+  ctx.fillStyle = 'rgba(246, 234, 200, 0.08)';
   ctx.fillRect(0, 0, size, size);
 
-  // Draw feathered parchment edge vignette for hand-painted map feel
+  // Soft wave ripples in the southern turquoise bay
+  ctx.save();
+  ctx.strokeStyle = 'rgba(224, 248, 250, 0.34)';
+  ctx.lineWidth = Math.max(0.8, size * 0.0022);
+  for (let row = 0; row < 6; row++) {
+    const wy = COAST_START_Z + 38 + row * 28;
+    const p = worldToCanvas(-280 + (row % 2) * 35, wy, size);
+    for (let k = 0; k < 5; k++) {
+      const rx = p.cx + k * size * 0.11;
+      ctx.beginPath();
+      ctx.arc(rx, p.cy, size * 0.025, Math.PI * 1.15, Math.PI * 1.85);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+
+  // Feathered parchment edge vignette
   const vigGrad = ctx.createRadialGradient(
     size * 0.5,
     size * 0.5,
@@ -216,11 +243,25 @@ export function renderTerrainBaseCanvas(size: number): HTMLCanvasElement {
     size * 0.72,
   );
   vigGrad.addColorStop(0, 'rgba(38, 30, 20, 0)');
-  vigGrad.addColorStop(1, 'rgba(38, 30, 20, 0.32)');
+  vigGrad.addColorStop(1, 'rgba(38, 30, 20, 0.3)');
   ctx.fillStyle = vigGrad;
   ctx.fillRect(0, 0, size, size);
 
-  // Draw roads
+  // Subtle region divider dashed ink lines (North / Central / South)
+  ctx.save();
+  ctx.strokeStyle = 'rgba(66, 52, 34, 0.2)';
+  ctx.setLineDash([4, 5]);
+  ctx.lineWidth = 1;
+  for (const divZ of [-60, 225]) {
+    const y = worldToCanvas(0, divZ, size).cy;
+    ctx.beginPath();
+    ctx.moveTo(10, y);
+    ctx.lineTo(size - 10, y);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Draw all 32 roads
   ctx.save();
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
@@ -233,43 +274,43 @@ export function renderTerrainBaseCanvas(size: number): HTMLCanvasElement {
       const p = worldToCanvas(road.points[i].x, road.points[i].z, size);
       ctx.lineTo(p.cx, p.cy);
     }
-    ctx.strokeStyle = 'rgba(229, 208, 162, 0.76)';
-    ctx.lineWidth = Math.max(1.5, (road.width / WORLD_SPAN) * size * 1.45);
+    ctx.strokeStyle = 'rgba(232, 212, 166, 0.74)';
+    ctx.lineWidth = Math.max(1.25, (road.width / WORLD_SPAN) * size * 1.45);
     ctx.stroke();
   }
   ctx.restore();
 
-  // Subtle Chợ Phiên courtyard square
-  {
-    const mkt = worldToCanvas(165, -20, size);
-    const mr = Math.max(4, (14 / WORLD_SPAN) * size);
-    ctx.save();
-    ctx.fillStyle = 'rgba(232, 202, 152, 0.55)';
-    ctx.strokeStyle = 'rgba(154, 92, 52, 0.45)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.arc(mkt.cx, mkt.cy, mr, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
+  // Draw shallow stepping-stone fords
+  ctx.save();
+  for (const ford of FORDS) {
+    const fp = worldToCanvas(ford.x, ford.z, size);
+    ctx.fillStyle = 'rgba(220, 214, 194, 0.72)';
+    ctx.strokeStyle = 'rgba(68, 72, 62, 0.55)';
+    ctx.lineWidth = 0.8;
+    for (let i = -2; i <= 2; i++) {
+      ctx.beginPath();
+      ctx.arc(fp.cx + i * 2.2, fp.cy, Math.max(1.1, size * 0.003), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
   }
+  ctx.restore();
 
-  // Subtle waterfall turquoise cascade ribbon & rim glow
+  // Draw waterfall turquoise cascade ribbon & rim glow
   {
     const top = worldToCanvas(WATERFALL_SPEC.cascadeTop.x, WATERFALL_SPEC.cascadeTop.z, size);
     const pool = worldToCanvas(poolX, poolZ, size);
-    const pr = Math.max(3.2, (poolR / WORLD_SPAN) * size);
+    const pr = Math.max(2.6, (poolR / WORLD_SPAN) * size);
     ctx.save();
-    ctx.fillStyle = 'rgba(72, 200, 212, 0.42)';
-    ctx.strokeStyle = 'rgba(220, 248, 250, 0.72)';
-    ctx.lineWidth = 1.1;
+    ctx.fillStyle = 'rgba(72, 200, 212, 0.48)';
+    ctx.strokeStyle = 'rgba(220, 248, 250, 0.76)';
+    ctx.lineWidth = 1.0;
     ctx.beginPath();
     ctx.arc(pool.cx, pool.cy, pr, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-
     ctx.strokeStyle = 'rgba(236, 250, 255, 0.85)';
-    ctx.lineWidth = Math.max(1.8, size * 0.006);
+    ctx.lineWidth = Math.max(1.4, size * 0.005);
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(top.cx, top.cy);
@@ -278,49 +319,41 @@ export function renderTerrainBaseCanvas(size: number): HTMLCanvasElement {
     ctx.restore();
   }
 
-  // Draw stone bridge (Cầu Đá Rêu)
-  {
-    const bStart = worldToCanvas(
-      BRIDGE_SPEC.center.x - BRIDGE_SPEC.length * 0.5,
-      BRIDGE_SPEC.center.z,
-      size,
-    );
-    const bEnd = worldToCanvas(
-      BRIDGE_SPEC.center.x + BRIDGE_SPEC.length * 0.5,
-      BRIDGE_SPEC.center.z,
-      size,
-    );
-    ctx.save();
+  // Draw all 3 walkable bridges
+  ctx.save();
+  for (const bridge of BRIDGES) {
+    const bStart = worldToCanvas(bridge.center.x - bridge.length * 0.5, bridge.center.z, size);
+    const bEnd = worldToCanvas(bridge.center.x + bridge.length * 0.5, bridge.center.z, size);
     ctx.beginPath();
     ctx.moveTo(bStart.cx, bStart.cy);
     ctx.lineTo(bEnd.cx, bEnd.cy);
-    ctx.strokeStyle = '#efe5cf';
-    ctx.lineWidth = Math.max(2.6, (BRIDGE_SPEC.width / WORLD_SPAN) * size * 1.45);
+    ctx.strokeStyle = bridge.id === 'bridge_chua_cau_hoi_an' ? '#f3c6a0' : '#efe5cf';
+    ctx.lineWidth = Math.max(2.4, (bridge.width / WORLD_SPAN) * size * 1.5);
     ctx.lineCap = 'butt';
     ctx.stroke();
     ctx.strokeStyle = '#5c5342';
-    ctx.lineWidth = 1;
+    ctx.lineWidth = 0.9;
     ctx.stroke();
-    ctx.restore();
   }
+  ctx.restore();
 
-  // Draw wooden wharf pier (Bến Đò Chiều)
-  {
-    const wStart = worldToCanvas(WHARF_SPEC.basePos.x, WHARF_SPEC.basePos.z, size);
-    const wEnd = worldToCanvas(WHARF_SPEC.tipPos.x, WHARF_SPEC.tipPos.z, size);
-    ctx.save();
+  // Draw all 3 wooden wharf piers (North, Sông Hương, Vịnh Biển Ngọc)
+  ctx.save();
+  for (const wharf of WHARVES) {
+    const wStart = worldToCanvas(wharf.basePos.x, wharf.basePos.z, size);
+    const wEnd = worldToCanvas(wharf.tipPos.x, wharf.tipPos.z, size);
     ctx.beginPath();
     ctx.moveTo(wStart.cx, wStart.cy);
     ctx.lineTo(wEnd.cx, wEnd.cy);
     ctx.strokeStyle = '#8d5b34';
-    ctx.lineWidth = Math.max(2.2, (WHARF_SPEC.width / WORLD_SPAN) * size * 1.35);
+    ctx.lineWidth = Math.max(2.0, (wharf.width / WORLD_SPAN) * size * 1.35);
     ctx.lineCap = 'round';
     ctx.stroke();
-    ctx.restore();
   }
+  ctx.restore();
 
-  // Soft ink frame vignette inside canvas
-  ctx.strokeStyle = 'rgba(42, 34, 24, 0.28)';
+  // Subtle ink frame border
+  ctx.strokeStyle = 'rgba(42, 34, 24, 0.3)';
   ctx.lineWidth = 2;
   ctx.strokeRect(1, 1, size - 2, size - 2);
 
@@ -403,10 +436,10 @@ export class WorldMapModal {
     const title = document.createElement('h2');
     title.id = 'lk-map-title';
     title.className = 'lk-modal-title';
-    title.textContent = 'Bản đồ Cố Hương';
+    title.textContent = 'Bản đồ Thiên Lý Việt Nam';
     const subtitle = document.createElement('div');
     subtitle.className = 'lk-modal-subtitle';
-    subtitle.textContent = 'Nhấn vào địa danh đã khám phá để di chuyển nhanh';
+    subtitle.textContent = '24 địa danh Bắc – Trung – Nam · Nhấn điểm đã khám phá để di chuyển nhanh';
     titleWrap.append(title, subtitle);
     titleGroup.appendChild(titleWrap);
 
@@ -550,41 +583,53 @@ export class WorldMapModal {
     this.summaryCollectEl.append(document.createTextNode('Kỷ vật cố hương: '), colStrong);
 
     this.landmarkListEl.innerHTML = '';
-    for (const lm of LANDMARKS) {
-      const discovered = snapshot.discoveredLandmarks.includes(lm.id);
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'lk-lm-card';
-      btn.disabled = !discovered;
-      btn.dataset.landmarkId = lm.id;
+    const groups: ReadonlyArray<{ label: string; items: LandmarkDef[] }> = [
+      { label: 'Miền Bắc & Non Ngàn', items: LANDMARKS.filter((l) => l.region === 'north' || (l.region === 'mountain' && l.position.z < 50)) },
+      { label: 'Miền Trung & Đèo Mây', items: LANDMARKS.filter((l) => l.region === 'central' || (l.region === 'mountain' && l.position.z >= 50)) },
+      { label: 'Miền Nam & Vịnh Biển', items: LANDMARKS.filter((l) => l.region === 'south') },
+    ];
+    for (const group of groups) {
+      if (group.items.length === 0) continue;
+      const gHead = document.createElement('div');
+      gHead.className = 'lk-map-region-head';
+      gHead.textContent = group.label;
+      this.landmarkListEl.appendChild(gHead);
+      for (const lm of group.items) {
+        const discovered = snapshot.discoveredLandmarks.includes(lm.id);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'lk-lm-card';
+        btn.disabled = !discovered;
+        btn.dataset.landmarkId = lm.id;
 
-      const top = document.createElement('div');
-      top.className = 'lk-lm-card-top';
-      const name = document.createElement('span');
-      name.className = 'lk-lm-name';
-      name.textContent = discovered ? lm.nameVi : 'Địa danh chưa rõ';
-      const badge = document.createElement('span');
-      badge.className = discovered ? 'lk-lm-badge' : 'lk-lm-badge is-locked';
-      badge.textContent = discovered ? 'Di chuyển nhanh' : 'Chưa tới';
-      top.append(name, badge);
+        const top = document.createElement('div');
+        top.className = 'lk-lm-card-top';
+        const name = document.createElement('span');
+        name.className = 'lk-lm-name';
+        name.textContent = discovered ? lm.nameVi : 'Địa danh chưa rõ';
+        const badge = document.createElement('span');
+        badge.className = discovered ? 'lk-lm-badge' : 'lk-lm-badge is-locked';
+        badge.textContent = discovered ? 'Đi nhanh' : 'Chưa tới';
+        top.append(name, badge);
 
-      const sub = document.createElement('span');
-      sub.className = 'lk-lm-sub';
-      sub.textContent = discovered ? lm.subtitleVi : 'Hãy tiếp tục khám phá để mở khóa';
-      btn.append(top, sub);
+        const sub = document.createElement('span');
+        sub.className = 'lk-lm-sub';
+        sub.textContent = discovered ? lm.subtitleVi : 'Tiếp tục khám phá để mở khóa';
+        btn.append(top, sub);
 
-      if (discovered) {
-        btn.addEventListener('click', () => this.fastTravelTo(lm));
-        btn.addEventListener('mouseenter', () => {
-          this.hoveredLandmarkId = lm.id;
-          this.renderCanvas();
-        });
-        btn.addEventListener('mouseleave', () => {
-          this.hoveredLandmarkId = null;
-          this.renderCanvas();
-        });
+        if (discovered) {
+          btn.addEventListener('click', () => this.fastTravelTo(lm));
+          btn.addEventListener('mouseenter', () => {
+            this.hoveredLandmarkId = lm.id;
+            this.renderCanvas();
+          });
+          btn.addEventListener('mouseleave', () => {
+            this.hoveredLandmarkId = null;
+            this.renderCanvas();
+          });
+        }
+        this.landmarkListEl.appendChild(btn);
       }
-      this.landmarkListEl.appendChild(btn);
     }
   }
 
@@ -597,16 +642,26 @@ export class WorldMapModal {
     ctx.clearRect(0, 0, size, size);
     ctx.drawImage(this.baseCanvas, 0, 0, size, size);
 
-    // Subtle compass rose labels on edges
+    // Subtle compass rose & region labels on map
     ctx.save();
-    ctx.font = '700 13px "Palatino Linotype", Georgia, serif';
-    ctx.fillStyle = 'rgba(246, 238, 220, 0.88)';
+    ctx.font = '700 12.5px "Palatino Linotype", Georgia, serif';
+    ctx.fillStyle = 'rgba(246, 238, 220, 0.9)';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('B', size * 0.5, 16);
     ctx.fillText('N', size * 0.5, size - 16);
     ctx.fillText('T', 16, size * 0.5);
     ctx.fillText('Đ', size - 16, size * 0.5);
+
+    ctx.font = '700 10px "Palatino Linotype", Georgia, serif';
+    ctx.fillStyle = 'rgba(248, 238, 210, 0.55)';
+    ctx.textAlign = 'left';
+    ctx.fillText('MIỀN BẮC', 14, 28);
+    ctx.fillText('MIỀN TRUNG', 14, worldToCanvas(0, 75, size).cy);
+    ctx.fillText('MIỀN NAM', 14, worldToCanvas(0, 295, size).cy);
+    ctx.fillStyle = 'rgba(232, 250, 255, 0.78)';
+    ctx.textAlign = 'center';
+    ctx.fillText('VỊNH BIỂN NGỌC', size * 0.5, worldToCanvas(0, 495, size).cy);
     ctx.restore();
 
     // Draw subtle dots for uncollected items only when nearby landmark is discovered
@@ -615,75 +670,83 @@ export class WorldMapModal {
       if (!snapshot.discoveredLandmarks.includes(c.landmarkId)) continue;
       const p = worldToCanvas(c.position.x, c.position.z, size);
       ctx.save();
-      ctx.fillStyle = 'rgba(255, 232, 164, 0.72)';
+      ctx.fillStyle = 'rgba(255, 232, 164, 0.7)';
       ctx.beginPath();
-      ctx.arc(p.cx, p.cy, 2.3, 0, Math.PI * 2);
+      ctx.arc(p.cx, p.cy, 2.0, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
 
-    // Draw 50 NPC dots cleanly: villagers smaller & warm, story/chatting larger jade/gold
+    // Draw 105 NPC dots cleanly: villagers tiny warm, travelers amber ring, story larger jade/gold
     const pulse = (Math.sin(this.pulseTime * 5.2) + 1) * 0.5;
-    for (let pass = 0; pass < 2; pass++) {
+    for (let pass = 0; pass < 3; pass++) {
       for (const npc of this.lastNpcs) {
         const isStory = STORY_NPC_SET.has(npc.id);
         const isChatting = npc.state === 'talking' || npc.state === 'seek_chat';
-        const isProminent = isStory || isChatting;
-        if ((pass === 0 && isProminent) || (pass === 1 && !isProminent)) continue;
+        const isTraveler = !isStory && (npc.id.startsWith('traveler_') || npc.titleVi.toLowerCase().includes('lữ') || npc.titleVi.toLowerCase().includes('thương'));
+        const layer = isStory || isChatting ? 2 : isTraveler ? 1 : 0;
+        if (layer !== pass) continue;
 
         const p = worldToCanvas(npc.position.x, npc.position.z, size);
         ctx.save();
         if (isChatting) {
           ctx.strokeStyle = `rgba(230, 188, 98, ${(0.5 + pulse * 0.45).toFixed(2)})`;
-          ctx.lineWidth = isStory ? 2.0 : 1.4;
+          ctx.lineWidth = isStory ? 1.8 : 1.2;
           ctx.beginPath();
-          ctx.arc(p.cx, p.cy, (isStory ? 5.6 : 4.2) + pulse * 2.2, 0, Math.PI * 2);
+          ctx.arc(p.cx, p.cy, (isStory ? 4.8 : 3.6) + pulse * 2.0, 0, Math.PI * 2);
           ctx.stroke();
         }
-        ctx.fillStyle = isChatting ? '#f3ca64' : isStory ? '#79d6b3' : '#e6cf98';
-        ctx.strokeStyle = isProminent ? '#18221c' : 'rgba(24, 34, 28, 0.78)';
-        ctx.lineWidth = isProminent ? 1.4 : 0.9;
+        ctx.fillStyle = isChatting ? '#f3ca64' : isStory ? '#79d6b3' : isTraveler ? '#f0b85c' : '#e6cf98';
+        ctx.strokeStyle = layer === 2 ? '#18221c' : 'rgba(24, 34, 28, 0.72)';
+        ctx.lineWidth = layer === 2 ? 1.2 : 0.75;
         ctx.beginPath();
-        ctx.arc(p.cx, p.cy, isStory ? 3.8 : 2.3, 0, Math.PI * 2);
+        ctx.arc(p.cx, p.cy, isStory ? 3.2 : isTraveler ? 2.1 : 1.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
         ctx.restore();
       }
     }
 
-    // Draw 10 Landmarks
+    // Draw all 24 Landmarks with compact uncluttered plates (hovered drawn last)
     ctx.save();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
-    for (const lm of LANDMARKS) {
+    const sortedLandmarks = [...LANDMARKS].sort((a, b) =>
+      a.id === this.hoveredLandmarkId ? 1 : b.id === this.hoveredLandmarkId ? -1 : 0,
+    );
+    for (const lm of sortedLandmarks) {
       const p = worldToCanvas(lm.position.x, lm.position.z, size);
       const discovered = snapshot.discoveredLandmarks.includes(lm.id);
       const hovered = this.hoveredLandmarkId === lm.id;
-      const r = hovered ? 8.5 : 6.6;
+      const r = hovered ? 7.8 : 5.4;
 
       ctx.save();
       ctx.translate(p.cx, p.cy);
       ctx.rotate(Math.PI * 0.25);
       ctx.fillStyle = discovered ? '#286652' : 'rgba(62, 66, 62, 0.72)';
       ctx.strokeStyle = discovered ? '#e6bc62' : 'rgba(220, 214, 200, 0.7)';
-      ctx.lineWidth = hovered ? 2.4 : 1.7;
+      ctx.lineWidth = hovered ? 2.3 : 1.4;
       ctx.fillRect(-r * 0.7, -r * 0.7, r * 1.4, r * 1.4);
       ctx.strokeRect(-r * 0.7, -r * 0.7, r * 1.4, r * 1.4);
       ctx.restore();
 
-      // Label plate
-      const label = discovered ? lm.nameVi : '?';
-      ctx.font = discovered
-        ? '700 10.5px "Segoe UI", Arial, sans-serif'
-        : '700 10px "Segoe UI", Arial, sans-serif';
-      const w = ctx.measureText(label).width + 9;
-      const ly = p.cy + 9;
-      ctx.fillStyle = 'rgba(20, 26, 22, 0.8)';
-      ctx.beginPath();
-      ctx.roundRect(p.cx - w * 0.5, ly - 1, w, 15, 4);
-      ctx.fill();
-      ctx.fillStyle = discovered ? '#f6eedc' : '#c8c4b8';
-      ctx.fillText(label, p.cx, ly + 1.5);
+      // Compact label plates so 24 landmarks remain legible
+      const showLabel = hovered || discovered;
+      if (showLabel) {
+        const raw = lm.nameVi;
+        const shortName = !hovered && raw.length > 15 ? `${raw.slice(0, 14)}…` : raw;
+        ctx.font = hovered
+          ? '700 10.5px "Segoe UI", Arial, sans-serif'
+          : '600 8.5px "Segoe UI", Arial, sans-serif';
+        const w = ctx.measureText(shortName).width + 6;
+        const ly = p.cy + 7;
+        ctx.fillStyle = hovered ? 'rgba(18, 24, 21, 0.94)' : 'rgba(20, 26, 22, 0.72)';
+        ctx.beginPath();
+        ctx.roundRect(p.cx - w * 0.5, ly - 1, w, hovered ? 14 : 11.5, 3);
+        ctx.fill();
+        ctx.fillStyle = hovered ? '#ffe394' : '#f6eedc';
+        ctx.fillText(shortName, p.cx, ly + (hovered ? 1.5 : 0.8));
+      }
     }
     ctx.restore();
 

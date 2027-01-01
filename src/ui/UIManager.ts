@@ -1,15 +1,30 @@
 import type * as THREE from 'three';
 import type { GameStateStore } from '../state/GameState';
 import type {
+  ActivityModalKind,
+  CaDaoEntry,
+  CalendarWeatherState,
+  FortuneSlip,
   GameStateSnapshot,
+  GearId,
   ModalKind,
   NpcBubbleEvent,
   NpcRuntimeSnapshot,
   QuestDef,
   QuestGuideMarker,
+  RecipeId,
+  RegionalMusicStyle,
   TimeOfDayState,
+  TradeGoodId,
   Vec3,
+  VehicleMode,
 } from '../types';
+import {
+  ActivityModal,
+  type ActivityModalData,
+  type DiceRollResult,
+  type SwingGameResult,
+} from './ActivityModal';
 import { DialogueModal } from './DialogueModal';
 import { HudOverlay, type QuestTrackerInfo } from './HudOverlay';
 import { JournalModal } from './JournalModal';
@@ -17,7 +32,7 @@ import { PauseSettingsModal } from './PauseSettingsModal';
 import { WorldMapModal } from './WorldMapModal';
 import './styles.css';
 
-export type { QuestTrackerInfo };
+export type { QuestTrackerInfo, ActivityModalData, DiceRollResult, SwingGameResult };
 
 export interface UICallbacks {
   onStartNew: () => void;
@@ -32,6 +47,21 @@ export interface UICallbacks {
   onCapturePhoto: () => void;
   onTogglePause: () => void;
   onToggleCameraMode?: () => void;
+  // Expansion 3.0 optional callbacks
+  onSelectVehicle?: (mode: VehicleMode) => void;
+  onBuyGood?: (id: TradeGoodId) => void;
+  onSellGood?: (id: TradeGoodId) => void;
+  onBuyGear?: (id: GearId) => void;
+  onBuyVehicle?: (mode: VehicleMode) => void;
+  onCookRecipe?: (id: RecipeId) => void;
+  onEatDish?: (id: RecipeId) => void;
+  onDrawFortune?: () => FortuneSlip | null;
+  onPlayDice?: (bet: number) => DiceRollResult;
+  onFinishSwing?: (meterPos: number) => SwingGameResult;
+  onLaunchLanternWish?: (text: string) => void;
+  onCloseActivity?: () => void;
+  onSetWeatherMood?: (partial: Partial<CalendarWeatherState>) => void;
+  onSetMusicStyle?: (style: RegionalMusicStyle) => void;
 }
 
 const FOCUSABLE_SELECTOR =
@@ -46,6 +76,7 @@ export class UIManager {
   private readonly mapModal: WorldMapModal;
   private readonly journalModal: JournalModal;
   private readonly pauseModal: PauseSettingsModal;
+  private readonly activityModal: ActivityModal;
 
   private readonly unsubscribers: Array<() => void> = [];
   private activeModal: ModalKind = 'none';
@@ -76,6 +107,7 @@ export class UIManager {
       onOpenPhoto: () => this.toggleModal('photo'),
       onOpenPause: () => this.callbacks.onTogglePause(),
       onToggleCameraMode: () => this.callbacks.onToggleCameraMode?.(),
+      onSelectVehicle: (mode) => this.callbacks.onSelectVehicle?.(mode),
     });
 
     this.dialogueModal = new DialogueModal({
@@ -90,6 +122,14 @@ export class UIManager {
 
     this.journalModal = new JournalModal({
       onClose: closeTopModal,
+      onEatDish: (id) => this.callbacks.onEatDish?.(id),
+      onSetMusicStyle: (style) => {
+        if (this.callbacks.onSetMusicStyle) {
+          this.callbacks.onSetMusicStyle(style);
+        } else {
+          this.store.setMusicStyle(style);
+        }
+      },
     });
 
     this.pauseModal = new PauseSettingsModal(store, {
@@ -98,6 +138,39 @@ export class UIManager {
       onExportSave: () => this.callbacks.onExportSave(),
       onImportSave: (rawJson) => this.callbacks.onImportSave(rawJson),
       onResetGame: () => this.callbacks.onResetGame(),
+      onSetWeatherMood: (partial) => this.callbacks.onSetWeatherMood?.(partial),
+    });
+
+    this.activityModal = new ActivityModal({
+      onClose: () => {
+        if (this.callbacks.onCloseActivity) {
+          this.callbacks.onCloseActivity();
+        } else {
+          this.store.closeActivity();
+        }
+      },
+      onBuyGood: (id) => this.callbacks.onBuyGood?.(id),
+      onSellGood: (id) => this.callbacks.onSellGood?.(id),
+      onBuyGear: (id) => this.callbacks.onBuyGear?.(id),
+      onBuyVehicle: (mode) => this.callbacks.onBuyVehicle?.(mode),
+      onCookRecipe: (id) => this.callbacks.onCookRecipe?.(id),
+      onEatDish: (id) => this.callbacks.onEatDish?.(id),
+      onDrawFortune: () => this.callbacks.onDrawFortune?.() ?? null,
+      onPlayDice: (bet) =>
+        this.callbacks.onPlayDice?.(bet) ?? {
+          dice: [3, 4, 5],
+          total: 12,
+          win: true,
+          delta: bet,
+          messageVi: 'Trúng lớn!',
+        },
+      onFinishSwing: (meterPos) =>
+        this.callbacks.onFinishSwing?.(meterPos) ?? {
+          score: 80,
+          reward: 15,
+          messageVi: 'Nhịp đu đẹp mắt!',
+        },
+      onLaunchLanternWish: (text) => this.callbacks.onLaunchLanternWish?.(text),
     });
 
     this.root.append(
@@ -106,6 +179,7 @@ export class UIManager {
       this.mapModal.root,
       this.journalModal.root,
       this.pauseModal.root,
+      this.activityModal.root,
     );
     container.appendChild(this.root);
 
@@ -122,6 +196,14 @@ export class UIManager {
       }),
       bus.on('modal:changed', ({ modal, previous }) => {
         this.handleModalChanged(modal, previous);
+      }),
+      bus.on('activity:changed', ({ activity }) => {
+        const snap = this.store.getSnapshot();
+        if (activity) {
+          this.activityModal.open(activity, snap);
+        } else {
+          this.activityModal.close();
+        }
       }),
       bus.on('dialogue:open', (view) => {
         this.dialogueModal.open(view);
@@ -175,6 +257,8 @@ export class UIManager {
         return this.journalModal.root;
       case 'pause':
         return this.pauseModal.root;
+      case 'activity':
+        return this.activityModal.root;
       default:
         return null;
     }
@@ -214,6 +298,12 @@ export class UIManager {
       this.pauseModal.close();
     }
 
+    if (modal === 'activity' && snap.activeActivity) {
+      this.activityModal.open(snap.activeActivity, snap);
+    } else {
+      this.activityModal.close();
+    }
+
     if (modal === 'none' && previous !== 'none' && previous !== 'photo') {
       const prevEl = this.lastFocusedBeforeModal;
       this.lastFocusedBeforeModal = null;
@@ -239,6 +329,9 @@ export class UIManager {
     }
     if (this.pauseModal.isOpen()) {
       this.pauseModal.syncFromSnapshot(snapshot);
+    }
+    if (this.activityModal.isOpen()) {
+      this.activityModal.updateSnapshot(snapshot);
     }
   }
 
@@ -289,6 +382,14 @@ export class UIManager {
         e.preventDefault();
         e.stopImmediatePropagation();
         this.callbacks.onDialogueClose();
+      } else if (this.activeModal === 'activity') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (this.callbacks.onCloseActivity) {
+          this.callbacks.onCloseActivity();
+        } else {
+          this.store.closeActivity();
+        }
       } else if (this.activeModal === 'map' || this.activeModal === 'journal' || this.activeModal === 'photo') {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -318,6 +419,19 @@ export class UIManager {
     this.questDefs = defs;
     this.journalModal.setQuestDefs(defs);
     this.hud.setActiveQuestLandmark(this.findActiveQuestLandmark(this.store.getSnapshot()));
+  }
+
+  setLifestyleData(
+    data: Partial<ActivityModalData> & { caDaoCatalog?: readonly CaDaoEntry[] },
+  ): void {
+    this.activityModal.setData(data);
+    if (data.caDaoCatalog) {
+      this.journalModal.setCaDaoCatalog(data.caDaoCatalog);
+    }
+  }
+
+  openActivity(activity: ActivityModalKind): void {
+    this.store.openActivity(activity);
   }
 
   updateFrame(
@@ -366,6 +480,7 @@ export class UIManager {
     this.mapModal.dispose();
     this.journalModal.dispose();
     this.pauseModal.dispose();
+    this.activityModal.dispose();
     this.root.remove();
   }
 }

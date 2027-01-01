@@ -16,8 +16,12 @@ import {
   COLLECTIBLES,
   DRUM_POSITION,
   LANDMARKS,
+  ONG_DIA_SHRINE_POS,
   POEM_STELE_POSITION,
+  RELIC_POSITION,
+  TRADE_POSITIONS,
   WHARF_LANTERN_POSITIONS,
+  getLandmarkById,
 } from '../world/TerrainHeight';
 
 export interface ActiveQuestTrackerItem {
@@ -33,7 +37,7 @@ export interface ActiveQuestTrackerItem {
 /**
  * Pure-logic quest progression controller (zero Three.js imports).
  * Subscribes to EventBus world events, updates objectives cleanly across
- * all 8 quests, keeps `dialogueVars` synchronized for branching dialogue
+ * all 12 quests, keeps `dialogueVars` synchronized for branching dialogue
  * conditions, and computes live `QuestGuideMarker[]` for map & proximity hints.
  */
 export class QuestSystem {
@@ -60,10 +64,14 @@ export class QuestSystem {
       bus.on('world:poem_read', () => this.syncAllFromState()),
       bus.on('world:incense_lit', () => this.syncAllFromState()),
       bus.on('world:wish_made', () => this.syncAllFromState()),
+      bus.on('world:sky_lantern_released', () => this.syncAllFromState()),
+      bus.on('lantern_wish:launched', () => this.syncAllFromState()),
+      bus.on('economy:trade_completed', () => this.syncAllFromState()),
+      bus.on('relic:found', () => this.syncAllFromState()),
+      bus.on('cooking:dish_shared', () => this.syncAllFromState()),
+      bus.on('sketch:completed', () => this.syncAllFromState()),
       bus.on('world:beacon_lit', () => {
         this.syncAllFromState();
-        // If player lit the summit beacon with all 10 landmarks discovered,
-        // celebrate gently with a sky-lantern toast.
         const snap = this.store.getSnapshot();
         if (snap.quests.q_conquer?.status === 'ready') {
           this.store.releaseSkyLantern({ ...BEACON_POSITION });
@@ -76,12 +84,11 @@ export class QuestSystem {
   ensureConquerInvited(): void {
     const q = this.store.getQuest('q_conquer');
     if (q.status === 'available') {
-      // Quietly activate without spamming a toast on boot screen
       this.store.setQuestStatus('q_conquer', 'active');
     }
   }
 
-  /** Records meaningful NPC conversations (e.g., meeting Chú Ba for lantern oil in `q_wharf`). */
+  /** Records meaningful NPC conversations (Chú Ba oil, Bà Chủ Trọ relay stamp, Trạm Trưởng delivery). */
   notifyNpcTalked(npcId: NpcId): void {
     if (npcId === 'chu_ba') {
       const q = this.store.getQuest('q_wharf');
@@ -89,17 +96,28 @@ export class QuestSystem {
         this.store.setDialogueVar('chu_ba_gave_oil', true);
       }
       this.syncAllFromState();
+    } else if (npcId === 'ba_chu_tro') {
+      const q = this.store.getQuest('q_courier_letter');
+      if (q.status === 'active' || q.status === 'ready') {
+        this.store.setDialogueVar('courier_inn_stamped', true);
+      }
+      this.syncAllFromState();
+    } else if (npcId === 'tram_truong') {
+      const q = this.store.getQuest('q_courier_letter');
+      if (q.status === 'active' || q.status === 'ready') {
+        this.store.setDialogueVar('courier_delivered', true);
+      }
+      this.syncAllFromState();
     }
   }
 
-  /** Recomputes all quest objectives and synchronized dialogue vars from current state. */
+  /** Recomputes all 12 quest objectives and synchronized dialogue vars from current state. */
   syncAllFromState(): void {
     if (this.disposed) return;
 
     this.ensureConquerInvited();
     const snap = this.store.getSnapshot();
 
-    // Count collectibles by kind cleanly using TerrainHeight definitions
     const kindById = new Map(COLLECTIBLES.map((c) => [c.id, c.kind]));
     let lotusCount = 0;
     let herbCount = 0;
@@ -115,16 +133,28 @@ export class QuestSystem {
     }
 
     const discoveredCount = snap.discoveredLandmarks.length;
+    const discoveredSet = new Set(snap.discoveredLandmarks);
     const lanternCount = snap.litLanternIds.length;
     const bellRungCount = snap.bellRungCount;
     const drumPlayedCount = snap.drumsPlayedCount ?? 0;
     const poemReadCount = snap.poemsReadCount ?? 0;
     const incenseLitCount = snap.incenseLitCount ?? 0;
     const wishMadeCount = snap.wishesMadeCount ?? 0;
+    const lanternsReleasedCount = snap.lanternsReleasedCount ?? 0;
+    const tradesCompletedCount = snap.tradesCompletedCount ?? 0;
+    const relicsFoundCount = snap.relicsFoundCount ?? 0;
     const beaconLit = snap.beaconLit;
     const chuBaGaveOil = snap.dialogueVars['chu_ba_gave_oil'] === true;
+    const innStamped = snap.dialogueVars['courier_inn_stamped'] === true;
+    const letterDelivered = snap.dialogueVars['courier_delivered'] === true;
+    const visitedChoNoi = discoveredSet.has('cho_noi_mien_tay');
+    const shrineLit =
+      incenseLitCount >= 1 ||
+      wishMadeCount >= 1 ||
+      lanternsReleasedCount >= 1 ||
+      snap.wishesLaunched.length >= 1;
 
-    // Update objectives for active/ready quests (track transition to 'ready' for toast)
+    // Original 8 quests
     this.updateObjectiveWithReadyToast('q_tea', 'collect_lotus', lotusCount, 'Bác Năm');
     this.updateObjectiveWithReadyToast(
       'q_wharf',
@@ -183,6 +213,50 @@ export class QuestSystem {
       'Bác Năm',
     );
 
+    // Expansion 3.0 New 4 Quests
+    this.updateObjectiveWithReadyToast(
+      'q_courier_letter',
+      'visit_inn',
+      innStamped ? 1 : 0,
+      'Trạm Trưởng Minh',
+    );
+    this.updateObjectiveWithReadyToast(
+      'q_courier_letter',
+      'deliver_tram_dich',
+      letterDelivered ? 1 : 0,
+      'Trạm Trưởng Minh',
+    );
+    this.updateObjectiveWithReadyToast(
+      'q_mieu_co',
+      'collect_herbs_mieu',
+      herbCount,
+      'Ông Địa',
+    );
+    this.updateObjectiveWithReadyToast(
+      'q_mieu_co',
+      'light_shrine',
+      shrineLit ? 1 : 0,
+      'Ông Địa',
+    );
+    this.updateObjectiveWithReadyToast(
+      'q_cho_noi',
+      'visit_cho_noi',
+      visitedChoNoi ? 1 : 0,
+      'Thương Nhân Hạ',
+    );
+    this.updateObjectiveWithReadyToast(
+      'q_cho_noi',
+      'complete_trade',
+      tradesCompletedCount >= 1 ? 1 : 0,
+      'Thương Nhân Hạ',
+    );
+    this.updateObjectiveWithReadyToast(
+      'q_tho_co_cham',
+      'find_relic',
+      relicsFoundCount >= 1 ? 1 : 0,
+      'Bà Chủ Trọ',
+    );
+
     // Sync concise variables for DialogueRunner expressions
     const refreshed = this.store.getSnapshot();
     for (const qId of ALL_QUEST_IDS) {
@@ -199,6 +273,8 @@ export class QuestSystem {
     this.store.setDialogueVar('poem_read_count', poemReadCount);
     this.store.setDialogueVar('incense_lit_count', incenseLitCount);
     this.store.setDialogueVar('wish_made_count', wishMadeCount);
+    this.store.setDialogueVar('trades_completed_count', tradesCompletedCount);
+    this.store.setDialogueVar('relics_found_count', relicsFoundCount);
     this.store.setDialogueVar('beacon_lit', beaconLit);
   }
 
@@ -226,7 +302,7 @@ export class QuestSystem {
 
   /**
    * Computes live world-space guide markers for every remaining objective
-   * of active/ready quests so maps, compass bars, and proximity HUD stay exact.
+   * across all 12 active/ready quests.
    */
   getActiveGuideMarkers(
     npcSnapshots: readonly NpcRuntimeSnapshot[],
@@ -453,7 +529,7 @@ export class QuestSystem {
       }
     }
 
-    // 8. q_conquer — Chinh Phục Cố Hương
+    // 8. q_conquer — Chinh Phục Thiên Lý
     const qConquer = snap.quests.q_conquer?.status;
     if (qConquer === 'ready') {
       addTurnIn('q_conquer', 'bac_nam', '#e5a94c');
@@ -463,7 +539,7 @@ export class QuestSystem {
           id: 'guide_q_conquer_beacon',
           questId: 'q_conquer',
           labelVi: 'Ngọn đèn Đài Vọng Cổ',
-          subLabelVi: 'Chinh Phục Cố Hương',
+          subLabelVi: 'Chinh Phục Thiên Lý',
           kind: 'beacon',
           position: { ...BEACON_POSITION },
           color: '#a78bfa',
@@ -474,12 +550,124 @@ export class QuestSystem {
           id: `guide_q_conquer_${lm.id}`,
           questId: 'q_conquer',
           labelVi: lm.nameVi,
-          subLabelVi: 'Chinh Phục Cố Hương',
+          subLabelVi: 'Chinh Phục Thiên Lý',
           kind: 'landmark',
           position: { ...lm.waystonePos },
           color: lm.accentColor,
         });
       }
+    }
+
+    // 9. q_courier_letter — Bức Thư Thiên Lý
+    const qCourier = snap.quests.q_courier_letter?.status;
+    if (qCourier === 'ready') {
+      addTurnIn('q_courier_letter', 'tram_truong', '#eab308');
+    } else if (qCourier === 'active') {
+      if (!isObjDone('q_courier_letter', 'visit_inn')) {
+        markers.push({
+          id: 'guide_q_courier_inn',
+          questId: 'q_courier_letter',
+          labelVi: 'Bà Chủ Trọ (Đóng dấu thư)',
+          subLabelVi: 'Bức Thư Thiên Lý',
+          kind: 'npc',
+          position: resolveNpcPos('ba_chu_tro'),
+          color: '#fb923c',
+        });
+      } else if (!isObjDone('q_courier_letter', 'deliver_tram_dich')) {
+        markers.push({
+          id: 'guide_q_courier_tram',
+          questId: 'q_courier_letter',
+          labelVi: 'Trạm Trưởng Minh (Giao thư)',
+          subLabelVi: 'Bức Thư Thiên Lý',
+          kind: 'npc',
+          position: resolveNpcPos('tram_truong'),
+          color: '#eab308',
+        });
+      }
+    }
+
+    // 10. q_mieu_co — Ánh Đom Đóm Miếu Cổ
+    const qMieu = snap.quests.q_mieu_co?.status;
+    if (qMieu === 'ready') {
+      addTurnIn('q_mieu_co', 'ong_dia', '#14b8a6');
+    } else if (qMieu === 'active') {
+      if (!isObjDone('q_mieu_co', 'collect_herbs_mieu')) {
+        for (const c of COLLECTIBLES) {
+          if (c.kind === 'thao_duoc' && !collected.has(c.id)) {
+            markers.push({
+              id: `guide_q_mieu_${c.id}`,
+              questId: 'q_mieu_co',
+              labelVi: c.nameVi,
+              subLabelVi: 'Ánh Đom Đóm Miếu Cổ',
+              kind: 'collectible',
+              position: { ...c.position },
+              color: '#14b8a6',
+            });
+          }
+        }
+      }
+      if (!isObjDone('q_mieu_co', 'light_shrine')) {
+        markers.push({
+          id: 'guide_q_mieu_shrine',
+          questId: 'q_mieu_co',
+          labelVi: 'Bàn thờ Ông Địa (Miếu Cổ)',
+          subLabelVi: 'Ánh Đom Đóm Miếu Cổ',
+          kind: 'spirit_shrine',
+          position: { ...ONG_DIA_SHRINE_POS },
+          color: '#14b8a6',
+        });
+      }
+    }
+
+    // 11. q_cho_noi — Chuyến Hàng Sông Nước
+    const qChoNoi = snap.quests.q_cho_noi?.status;
+    if (qChoNoi === 'ready') {
+      addTurnIn('q_cho_noi', 'thuong_nhan_ha', '#22c55e');
+    } else if (qChoNoi === 'active') {
+      if (!isObjDone('q_cho_noi', 'visit_cho_noi')) {
+        const choNoiLm = getLandmarkById('cho_noi_mien_tay');
+        markers.push({
+          id: 'guide_q_cho_noi_lm',
+          questId: 'q_cho_noi',
+          labelVi: choNoiLm.nameVi,
+          subLabelVi: 'Chuyến Hàng Sông Nước',
+          kind: 'landmark',
+          position: { ...choNoiLm.waystonePos },
+          color: '#22c55e',
+        });
+      }
+      if (!isObjDone('q_cho_noi', 'complete_trade')) {
+        const choNoiTrade =
+          TRADE_POSITIONS.find((t) => t.landmarkId === 'cho_noi_mien_tay') ??
+          TRADE_POSITIONS[0];
+        if (choNoiTrade) {
+          markers.push({
+            id: 'guide_q_cho_noi_trade',
+            questId: 'q_cho_noi',
+            labelVi: choNoiTrade.labelVi,
+            subLabelVi: 'Chuyến Hàng Sông Nước',
+            kind: 'trade',
+            position: { ...choNoiTrade.position },
+            color: '#22c55e',
+          });
+        }
+      }
+    }
+
+    // 12. q_tho_co_cham — Cổ Vật Tháp Chăm
+    const qCham = snap.quests.q_tho_co_cham?.status;
+    if (qCham === 'ready') {
+      addTurnIn('q_tho_co_cham', 'ba_chu_tro', '#ea580c');
+    } else if (qCham === 'active' && !isObjDone('q_tho_co_cham', 'find_relic')) {
+      markers.push({
+        id: 'guide_q_cham_relic',
+        questId: 'q_tho_co_cham',
+        labelVi: 'Cổ vật Tháp Cổ Chăm Pa',
+        subLabelVi: 'Cổ Vật Tháp Chăm',
+        kind: 'relic',
+        position: { ...RELIC_POSITION },
+        color: '#ea580c',
+      });
     }
 
     return markers;
@@ -518,7 +706,6 @@ export class QuestSystem {
       });
     }
 
-    // Show 'ready' quests first, then active side quests, then grand quest q_conquer
     out.sort((a, b) => {
       if (a.status !== b.status) return a.status === 'ready' ? -1 : 1;
       if (a.id === 'q_conquer') return 1;

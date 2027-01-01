@@ -1,10 +1,14 @@
 import type {
+  ActivityModalKind,
   AudioCueName,
   AudioSettings,
+  CalendarWeatherState,
   CameraViewMode,
   CollectibleKind,
   DialogueViewState,
+  FortuneSlip,
   GameStateSnapshot,
+  GearId,
   LandmarkId,
   ModalKind,
   NpcBubbleEvent,
@@ -12,9 +16,13 @@ import type {
   QuestId,
   QuestProgress,
   QuestStatus,
+  RecipeId,
+  RegionalMusicStyle,
   TimeOfDayState,
   ToastEvent,
+  TradeGoodId,
   Vec3,
+  VehicleMode,
 } from '../types';
 
 export interface GameEventMap {
@@ -26,6 +34,10 @@ export interface GameEventMap {
   'dialogue:update': DialogueViewState;
   'dialogue:close': { npcId: NpcId | null };
   'modal:changed': { modal: ModalKind; previous: ModalKind };
+  'activity:changed': {
+    activity: ActivityModalKind | null;
+    previous: ActivityModalKind | null;
+  };
   'world:bell_rung': { count: number; position: Vec3 };
   'world:beacon_lit': { position: Vec3 };
   'world:sky_lantern_released': { position: Vec3; totalCount: number };
@@ -39,11 +51,40 @@ export interface GameEventMap {
   'collectible:picked': { id: string; kind: CollectibleKind; totalCollected: number };
   'audio:cue': { cue: AudioCueName; volume?: number; position?: Vec3 };
   'audio:settings_changed': { settings: AudioSettings };
+  'music:style_changed': { style: RegionalMusicStyle };
   'time:changed': TimeOfDayState;
+  'calendar:changed': CalendarWeatherState;
   'camera:mode_changed': { mode: CameraViewMode };
   'player:sitting_changed': { isSitting: boolean; seatId?: string };
+  'player:swimming_changed': { isSwimming: boolean };
+  'player:shelter_changed': { isSheltered: boolean; interiorId: string | null };
+  'player:stamina_changed': { stamina: number };
   'player:rested': { previousHour: number; newHour: number; benchId?: string };
   'player:teleport': { landmarkId: LandmarkId; position: Vec3; yaw?: number };
+  'vehicle:changed': { mode: VehicleMode; previous: VehicleMode };
+  'vehicle:unlocked': { mode: VehicleMode };
+  'economy:coins_changed': { coins: number; delta: number; reason?: string };
+  'economy:trade_completed': {
+    goodId: TradeGoodId;
+    action: 'buy' | 'sell';
+    quantity: number;
+    totalCoins: number;
+  };
+  'economy:gear_acquired': { gearId: GearId };
+  'cooking:meal_cooked': { recipeId: RecipeId; totalCooked: number };
+  'cooking:dish_consumed': { recipeId: RecipeId; staminaRestored: number };
+  'cooking:dish_shared': { recipeId: RecipeId; totalShared: number };
+  'fortune:drawn': { slip: FortuneSlip; lunarDay: number };
+  'sketch:completed': { landmarkId: LandmarkId; totalSketches: number };
+  'cadao:collected': { id: string; totalCollected: number };
+  'lantern_wish:launched': { text: string; totalWishes: number; position?: Vec3 };
+  'minigame:completed': {
+    kind: 'dice' | 'swing' | 'lantern';
+    won: boolean;
+    coinDelta: number;
+    totalPlayed: number;
+  };
+  'relic:found': { count: number; position?: Vec3 };
   'save:status': {
     action: 'save' | 'load' | 'reset';
     ok: boolean;

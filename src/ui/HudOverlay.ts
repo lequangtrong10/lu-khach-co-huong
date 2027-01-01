@@ -1,16 +1,22 @@
 import * as THREE from 'three';
 import {
+  ALL_VEHICLE_MODES,
   STORY_NPC_IDS,
+  type CalendarWeatherState,
   type CameraViewMode,
+  type FestivalKind,
   type GameStateSnapshot,
   type LandmarkId,
   type NpcBubbleEvent,
   type NpcRuntimeSnapshot,
   type QuestGuideMarker,
+  type SeasonId,
   type TimeOfDayPhase,
   type TimeOfDayState,
   type ToastEvent,
   type Vec3,
+  type VehicleMode,
+  type WeatherKind,
 } from '../types';
 import { LANDMARKS, getLandmarkById } from '../world/TerrainHeight';
 import { renderTerrainBaseCanvas, worldToCanvas } from './WorldMapModal';
@@ -18,6 +24,42 @@ import { renderTerrainBaseCanvas, worldToCanvas } from './WorldMapModal';
 const STORY_NPC_SET = new Set<string>(STORY_NPC_IDS);
 const MAX_SCREEN_GUIDES = 4;
 const ON_SCREEN_GUIDE_MAX_DIST = 95;
+
+const SEASON_LABEL_VI: Record<SeasonId, string> = {
+  spring: 'Xuân',
+  summer: 'Hạ',
+  autumn: 'Thu',
+  winter: 'Đông',
+};
+
+const WEATHER_LABEL_VI: Record<WeatherKind, string> = {
+  sunny: 'Nắng ấm',
+  rain: 'Mưa rào',
+  flood: 'Nước nổi',
+  harvest: 'Mùa gặt',
+};
+
+const FESTIVAL_LABEL_VI: Record<FestivalKind, string> = {
+  none: '',
+  tet: 'Tết',
+  ram_thang_bay: 'Rằm T.7',
+};
+
+const VEHICLE_ITEMS: ReadonlyArray<{ mode: VehicleMode; key: string; label: string }> = [
+  { mode: 'foot', key: '1', label: 'Bộ' },
+  { mode: 'horse', key: '2', label: 'Ngựa' },
+  { mode: 'ox_cart', key: '3', label: 'Xe' },
+  { mode: 'sampan', key: '4', label: 'Đò' },
+  { mode: 'sailboat', key: '5', label: 'Thuyền' },
+];
+
+function formatLunarWeatherChip(cal: CalendarWeatherState): string {
+  const dayLabel = cal.lunarDay <= 10 ? `Mùng ${cal.lunarDay}` : `${cal.lunarDay}/${cal.lunarMonth}`;
+  const season = SEASON_LABEL_VI[cal.season];
+  const fest = FESTIVAL_LABEL_VI[cal.festival];
+  const weather = fest || WEATHER_LABEL_VI[cal.weather];
+  return `${dayLabel} · ${season} · ${weather}`;
+}
 
 export interface QuestTrackerInfo {
   title: string;
@@ -34,6 +76,7 @@ export interface HudOverlayCallbacks {
   onOpenPhoto: () => void;
   onOpenPause: () => void;
   onToggleCameraMode?: () => void;
+  onSelectVehicle?: (mode: VehicleMode) => void;
 }
 
 interface CompassTickEntry {
@@ -151,8 +194,10 @@ export class HudOverlay {
   private readonly clockIconEl: HTMLElement;
   private readonly clockTimeEl: HTMLElement;
   private readonly clockPhaseEl: HTMLElement;
+  private readonly lunarChipEl: HTMLElement;
   private lastClockText = '';
   private lastClockLabel = '';
+  private lastLunarChipText = '';
   private lastIconKey: TimeOfDayPhase | null = null;
 
   // Mini-map
@@ -161,6 +206,16 @@ export class HudOverlay {
   private readonly minimapBase: HTMLCanvasElement;
   private readonly minimapSize = 160;
   private readonly locationBadgeEl: HTMLElement;
+
+  // Coins & Stamina compact badge
+  private readonly coinsBadgeEl: HTMLElement;
+  private readonly staminaFillEl: HTMLElement;
+
+  // Vehicle switcher strip
+  private readonly vehicleButtons = new Map<VehicleMode, HTMLButtonElement>();
+
+  // Sitting calm pill
+  private readonly sittingPillEl: HTMLElement;
 
   // Quest tracker
   private readonly questTrackerBtn: HTMLButtonElement;
@@ -294,6 +349,26 @@ export class HudOverlay {
     this.locationBadgeEl.className = 'lk-location-badge';
     this.locationBadgeEl.textContent = 'Làng An Yên';
 
+    const vitalRow = document.createElement('div');
+    vitalRow.className = 'lk-vital-row';
+    this.coinsBadgeEl = document.createElement('span');
+    this.coinsBadgeEl.id = 'hud-coins';
+    this.coinsBadgeEl.className = 'lk-coins-badge';
+    this.coinsBadgeEl.textContent = '🪙 150';
+
+    const staminaWrap = document.createElement('div');
+    staminaWrap.className = 'lk-stamina-wrap';
+    staminaWrap.title = 'Thể lực';
+    staminaWrap.setAttribute('aria-label', 'Thanh thể lực');
+    const staminaTrack = document.createElement('div');
+    staminaTrack.className = 'lk-stamina-track';
+    this.staminaFillEl = document.createElement('div');
+    this.staminaFillEl.className = 'lk-stamina-fill';
+    this.staminaFillEl.style.width = '100%';
+    staminaTrack.appendChild(this.staminaFillEl);
+    staminaWrap.appendChild(staminaTrack);
+    vitalRow.append(this.coinsBadgeEl, staminaWrap);
+
     this.questTrackerBtn = document.createElement('button');
     this.questTrackerBtn.type = 'button';
     this.questTrackerBtn.className = 'lk-quest-tracker lk-hidden';
@@ -320,7 +395,7 @@ export class HudOverlay {
     qtTrack.appendChild(this.qtFillEl);
 
     this.questTrackerBtn.append(qtLabel, this.qtTitleEl, this.qtSubEl, qtTrack);
-    topLeft.append(minimapFrame, this.locationBadgeEl, this.questTrackerBtn);
+    topLeft.append(minimapFrame, this.locationBadgeEl, vitalRow, this.questTrackerBtn);
 
     // Top-Center: Compass Bar + Time-of-Day Clock
     const topCenter = document.createElement('div');
@@ -386,7 +461,13 @@ export class HudOverlay {
     clockPill.append(this.clockIconEl, this.clockTimeEl, this.clockPhaseEl);
 
     compassBar.append(this.compassViewport, clockPill);
-    topCenter.appendChild(compassBar);
+
+    this.lunarChipEl = document.createElement('div');
+    this.lunarChipEl.id = 'hud-lunar-chip';
+    this.lunarChipEl.className = 'lk-lunar-chip';
+    this.lunarChipEl.textContent = 'Mùng 1 · Xuân · Nắng ấm';
+
+    topCenter.append(compassBar, this.lunarChipEl);
 
     // Top-Right: Toolbar Pills (includes dual camera mode toggle)
     const topRight = document.createElement('div');
@@ -458,6 +539,39 @@ export class HudOverlay {
     textCol.append(this.interactLabelEl, this.interactSubEl);
     this.interactPromptEl.append(keyBadge, textCol);
 
+    // Calm Sitting Pill (replaces repeat [E] prompt while seated)
+    this.sittingPillEl = document.createElement('div');
+    this.sittingPillEl.id = 'sitting-pill';
+    this.sittingPillEl.className = 'lk-sitting-pill lk-hidden';
+    const sitKey = document.createElement('span');
+    sitKey.className = 'lk-keycap';
+    sitKey.textContent = 'WASD';
+    this.sittingPillEl.append(sitKey, document.createTextNode(' để đứng dậy'));
+
+    // Bottom-Center-Above-Hints Vehicle Switcher Strip
+    const vehicleStrip = document.createElement('div');
+    vehicleStrip.id = 'vehicle-strip';
+    vehicleStrip.className = 'lk-vehicle-strip';
+    vehicleStrip.setAttribute('aria-label', 'Chọn phương tiện');
+    for (const item of VEHICLE_ITEMS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'lk-vehicle-btn';
+      btn.dataset.vehicle = item.mode;
+      btn.title = `${item.label} (${item.key})`;
+      const k = document.createElement('span');
+      k.className = 'lk-keycap';
+      k.textContent = item.key;
+      const lbl = document.createElement('span');
+      lbl.textContent = item.label;
+      btn.append(k, lbl);
+      btn.addEventListener('click', () => {
+        this.callbacks.onSelectVehicle?.(item.mode);
+      });
+      this.vehicleButtons.set(item.mode, btn);
+      vehicleStrip.appendChild(btn);
+    }
+
     // Bottom-Right: Subtle Control Hints
     const hints = document.createElement('div');
     hints.className = 'lk-bottom-right-hints';
@@ -490,6 +604,8 @@ export class HudOverlay {
       topCenter,
       topRight,
       this.interactPromptEl,
+      this.sittingPillEl,
+      vehicleStrip,
       hints,
     );
 
@@ -572,7 +688,7 @@ export class HudOverlay {
     const fLeft = document.createElement('span');
     fLeft.textContent = 'WASD · Chuột · E · M · J · P';
     const fRight = document.createElement('span');
-    fRight.textContent = '10 địa danh · Chơi ngoại tuyến';
+    fRight.textContent = '24 địa danh · 105 cư dân · Ngoại tuyến';
     footer.append(fLeft, fRight);
 
     card.append(sealRow, heading, subtitle, actions, footer);
@@ -656,14 +772,40 @@ export class HudOverlay {
       this.locationBadgeEl.textContent = 'Đường mòn cố hương';
     }
 
-    // Clock initial sync
+    // Clock & Lunar/Weather chip sync
     this.syncClock(snapshot.time);
+    const lunarText = formatLunarWeatherChip(snapshot.calendarWeather);
+    if (lunarText !== this.lastLunarChipText) {
+      this.lastLunarChipText = lunarText;
+      this.lunarChipEl.textContent = lunarText;
+      this.lunarChipEl.classList.toggle('is-festival', snapshot.festival !== 'none');
+      this.lunarChipEl.classList.toggle('is-flood', snapshot.calendarWeather.floodActive);
+    }
 
-    // Interaction prompt (only during active exploration)
-    const target =
-      snapshot.started && snapshot.activeModal === 'none'
-        ? snapshot.nearestInteractable
-        : null;
+    // Coins & Stamina bar sync
+    this.coinsBadgeEl.textContent = `🪙 ${snapshot.coins}`;
+    const staminaPct = Math.max(0, Math.min(100, snapshot.stamina));
+    this.staminaFillEl.style.width = `${staminaPct.toFixed(0)}%`;
+    this.staminaFillEl.classList.toggle('is-low', staminaPct < 25);
+
+    // Vehicle switcher strip sync
+    for (const mode of ALL_VEHICLE_MODES) {
+      const btn = this.vehicleButtons.get(mode);
+      if (!btn) continue;
+      const unlocked = snapshot.unlockedVehicles.includes(mode);
+      const active = snapshot.vehicleMode === mode;
+      btn.classList.toggle('is-active', active);
+      btn.classList.toggle('is-locked', !unlocked);
+      btn.disabled = !unlocked;
+      btn.setAttribute('aria-pressed', String(active));
+    }
+
+    // Interaction prompt (hide repeat [E] seat prompt when sitting!)
+    const inExploration = snapshot.started && snapshot.activeModal === 'none';
+    const showSittingPill = inExploration && snapshot.isSitting;
+    this.sittingPillEl.classList.toggle('lk-hidden', !showSittingPill);
+
+    const target = inExploration && !snapshot.isSitting ? snapshot.nearestInteractable : null;
     this.hasInteractable = target !== null;
     if (target) {
       this.interactLabelEl.textContent = target.labelVi;
@@ -1042,7 +1184,7 @@ export class HudOverlay {
     ctx.clearRect(0, 0, size, size);
     ctx.drawImage(this.minimapBase, 0, 0, size, size);
 
-    // Draw 10 landmarks
+    // Draw all 24 landmarks
     for (const lm of LANDMARKS) {
       const p = worldToCanvas(lm.position.x, lm.position.z, size);
       const discovered = this.discoveredSet.has(lm.id);
@@ -1051,16 +1193,16 @@ export class HudOverlay {
       ctx.save();
       ctx.translate(p.cx, p.cy);
       ctx.rotate(Math.PI * 0.25);
-      const r = isQuest ? 4.2 : 3.1;
+      const r = isQuest ? 3.8 : 2.5;
       ctx.fillStyle = isQuest ? '#f3ca64' : discovered ? '#4fa888' : '#7b807a';
       ctx.strokeStyle = discovered || isQuest ? '#f6eedc' : '#252924';
-      ctx.lineWidth = 1.1;
+      ctx.lineWidth = 0.9;
       ctx.fillRect(-r, -r, r * 2, r * 2);
       ctx.strokeRect(-r, -r, r * 2, r * 2);
       ctx.restore();
     }
 
-    // Draw live 50 NPC dots cleanly: villagers smaller warm dots, story/chatting larger jade/gold
+    // Draw live 105 NPC dots cleanly: villagers tiny warm dots, story/chatting larger jade/gold
     const pulse = (Math.sin(this.pulseTime * 5.2) + 1) * 0.5;
     for (let pass = 0; pass < 2; pass++) {
       for (const npc of npcs) {
@@ -1073,16 +1215,16 @@ export class HudOverlay {
         ctx.save();
         if (isStory && chatting) {
           ctx.strokeStyle = `rgba(243, 202, 100, ${(0.45 + pulse * 0.5).toFixed(2)})`;
-          ctx.lineWidth = 1.5;
+          ctx.lineWidth = 1.4;
           ctx.beginPath();
-          ctx.arc(p.cx, p.cy, 3.8 + pulse * 2.4, 0, Math.PI * 2);
+          ctx.arc(p.cx, p.cy, 3.4 + pulse * 2.0, 0, Math.PI * 2);
           ctx.stroke();
         }
         ctx.fillStyle = chatting ? '#f3ca64' : isStory ? '#80dec0' : '#e6cf98';
-        ctx.strokeStyle = prominent ? '#18221c' : 'rgba(24, 34, 28, 0.7)';
-        ctx.lineWidth = prominent ? 1.0 : 0.7;
+        ctx.strokeStyle = prominent ? '#18221c' : 'rgba(24, 34, 28, 0.65)';
+        ctx.lineWidth = prominent ? 0.9 : 0.6;
         ctx.beginPath();
-        ctx.arc(p.cx, p.cy, isStory ? 2.5 : 1.5, 0, Math.PI * 2);
+        ctx.arc(p.cx, p.cy, isStory ? 2.2 : 1.15, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
         ctx.restore();

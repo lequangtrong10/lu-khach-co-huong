@@ -1,4 +1,11 @@
-import type { LandmarkId, NpcId, NpcRole, TimeOfDayPhase } from '../types';
+import type {
+  FestivalKind,
+  LandmarkId,
+  NpcId,
+  NpcRole,
+  TimeOfDayPhase,
+  WeatherKind,
+} from '../types';
 
 export interface ChatterLine {
   speaker: 'a' | 'b';
@@ -16,6 +23,12 @@ export interface ChatterScript {
   region?: LandmarkId;
   /** Optional roles affinity for regional/ambient villagers */
   roles?: readonly NpcRole[];
+  /** Optional lunar festival trigger */
+  festival?: FestivalKind;
+  /** Optional weather trigger */
+  weather?: WeatherKind;
+  /** Optional traveler banter flag */
+  isTraveler?: boolean;
   lines: readonly ChatterLine[];
 }
 
@@ -25,13 +38,14 @@ export interface SelectedChatter {
 }
 
 /**
- * 44 warm, poetic, natural Vietnamese multi-turn NPC-to-NPC conversations.
- * Includes the original 24 village/phase scripts plus 20 Expansion 2.0 scripts
- * spanning Chợ Phiên Ven Sông, Thác Bạc Khe Đá, Vườn Đào Thư Các, Chùa Cổ,
- * Đồi Lúa Vàng, Đài Vọng Cổ, fishermen, pilgrims, merchants, musicians, and scholars.
+ * 66 warm, poetic, natural Vietnamese multi-turn NPC-to-NPC conversations:
+ * - Original 44 village, story-pair, phase & regional scripts
+ * - 22 Expansion 3.0 scripts covering Đình Làng, Miếu Cổ Sương Mù, Quán Trọ Đêm Mưa,
+ *   Hội An, Chợ Nổi, Làng Gốm, Vịnh Biển, Nhà Rường, Đèo Mây, Tháp Chăm, Làng Nhà Lá,
+ *   Trạm Dịch, Tết, Rằm Tháng Bảy, Mưa/Nước Nổi, and inter-village travelers sharing news!
  */
 export const CHATTER_SCRIPTS: readonly ChatterScript[] = [
-  // ---- Specific Pairs (14 original + 6 Expansion 2.0 = 20 scripts) ----
+  // ---- Specific Pairs (20 original + 4 new = 24 scripts) ----
   {
     id: 'pair_bacnam_comay_tea',
     pair: ['bac_nam', 'co_may'],
@@ -163,7 +177,6 @@ export const CHATTER_SCRIPTS: readonly ChatterScript[] = [
       { speaker: 'b', text: 'Câu nói của bà hay quá, cháu xin ghi lại góc tranh.', duration: 3.9 },
     ],
   },
-  // Expansion 2.0 Story Pairs
   {
     id: 'pair_codao_chuminh_pottery',
     pair: ['co_dao', 'v_cho_minh'],
@@ -224,8 +237,49 @@ export const CHATTER_SCRIPTS: readonly ChatterScript[] = [
       { speaker: 'a', text: 'Dạ, mong ai bước vào đây cũng nghe lòng nhẹ bẫng.', duration: 3.9 },
     ],
   },
+  // Expansion 3.0 Story Pairs
+  {
+    id: 'pair_ongdia_van_incense',
+    pair: ['ong_dia', 'v_mieu_van'],
+    region: 'mieu_co_suong_mu',
+    lines: [
+      { speaker: 'a', text: 'Khà khà, sáng nay khói hương trầm trong miếu thơm dịu quá bà Vân nhỉ!', duration: 4.3 },
+      { speaker: 'b', text: 'Dạ, sương sớm dày quá nên cháu nhóm sớm để khách lỡ đường thấy ấm.', duration: 4.4 },
+      { speaker: 'a', text: 'Cứ giữ lòng thơm thảo thế, cả vùng núi này lúc nào cũng yên bình.', duration: 4.1 },
+    ],
+  },
+  {
+    id: 'pair_bachutro_tam_cooking',
+    pair: ['ba_chu_tro', 'v_inn_tam'],
+    region: 'quan_tro_dem_mua',
+    lines: [
+      { speaker: 'a', text: 'Bác Tám ơi, niêu cá kho tộ sắp sánh lại chưa? Trời chuyển mây mưa rồi!', duration: 4.4 },
+      { speaker: 'b', text: 'Thơm lừng cả gian bếp rồi bà chủ! Thêm chút tiêu xanh là lữ khách ăn mê ngay.', duration: 4.4 },
+      { speaker: 'a', text: 'Đốt thêm ngọn đèn trước hiên để khách từ đèo xuống dễ nhận ra quán mình.', duration: 4.2 },
+    ],
+  },
+  {
+    id: 'pair_thuongnhanha_lien_trade',
+    pair: ['thuong_nhan_ha', 'v_port_lien'],
+    region: 'thuong_cang_hoi_an',
+    lines: [
+      { speaker: 'a', text: 'Ghe chở mắm nhĩ từ Chợ Nổi sắp cập bến thương cảng chưa cô Liên?', duration: 4.2 },
+      { speaker: 'b', text: 'Sáng nay nước xuôi, nghe nói ghe vừa qua khỏi Tháp Cổ rồi đấy ông Hạ.', duration: 4.4 },
+      { speaker: 'a', text: 'Chuẩn bị sẵn mấy bao đường phèn và trầm hương đổi hàng nhé!', duration: 4.1 },
+    ],
+  },
+  {
+    id: 'pair_tramtruong_suong_mail',
+    pair: ['tram_truong', 'v_tram_suong'],
+    region: 'tram_dich_nam_bo',
+    lines: [
+      { speaker: 'a', text: 'Tháng này tuyến thư Thiên Lý Bắc – Nam chạy đều lắm cô Sương ạ.', duration: 4.3 },
+      { speaker: 'b', text: 'Dạ, ai nhận được thư nhà từ tận Làng An Yên cũng mừng rơi nước mắt.', duration: 4.4 },
+      { speaker: 'a', text: 'Để tôi chuẩn bị thêm ấm nước vối mát mời mấy anh phu trạm vừa tới.', duration: 4.1 },
+    ],
+  },
 
-  // ---- Time-of-Day Pools (8 original scripts: 2 per phase) ----
+  // ---- Time-of-Day Pools (8 original scripts) ----
   {
     id: 'phase_dawn_mist',
     phases: ['dawn'],
@@ -299,7 +353,7 @@ export const CHATTER_SCRIPTS: readonly ChatterScript[] = [
     ],
   },
 
-  // ---- Expansion 2.0 Regional & Role Banter (14 new scripts) ----
+  // ---- Original Regional & Role Banter (14 scripts) ----
   {
     id: 'region_market_fruit',
     region: 'cho_phien',
@@ -317,7 +371,7 @@ export const CHATTER_SCRIPTS: readonly ChatterScript[] = [
     lines: [
       { speaker: 'b', text: 'Chợ mình nằm ngay khúc sông uốn, chiều nào gió cũng thổi lồng lộng.', duration: 4.3 },
       { speaker: 'a', text: 'Ngồi bán hàng mà nghe tiếng nước vỗ bờ với tiếng sáo xa xa, vui cả ngày.', duration: 4.5 },
-      { speaker: 'b', text: 'Đúng là phiên chợ hiền hòa nhất cả Đại Thung Lũng.', duration: 3.9 },
+      { speaker: 'b', text: 'Đúng là phiên chợ hiền hòa nhất cả dải Bắc Bộ.', duration: 3.9 },
     ],
   },
   {
@@ -326,7 +380,7 @@ export const CHATTER_SCRIPTS: readonly ChatterScript[] = [
     roles: ['merchant', 'artisan'],
     lines: [
       { speaker: 'a', text: 'Mấy mảnh gỗ khắc hoa văn cổ dạo này nhiều lữ khách tìm hỏi lắm.', duration: 4.3 },
-      { speaker: 'b', text: 'Của người xưa gửi lại quanh thung lũng đấy, mỗi mảnh mang một nét chạm riêng.', duration: 4.5 },
+      { speaker: 'b', text: 'Của người xưa gửi lại quanh đất Việt đấy, mỗi mảnh mang một nét chạm riêng.', duration: 4.5 },
       { speaker: 'a', text: 'Ai gom đủ tặng cô Đào chắc chợ mở thêm hội trống vui lắm.', duration: 4.1 },
     ],
   },
@@ -346,7 +400,7 @@ export const CHATTER_SCRIPTS: readonly ChatterScript[] = [
     roles: ['elder', 'pilgrim', 'scholar'],
     lines: [
       { speaker: 'a', text: 'Nghe nói ai đặt tay lên Đá Nguyện Ước đều giữ được một điều bình an.', duration: 4.4 },
-      { speaker: 'b', text: 'Tôi chẳng mong gì lớn lao, chỉ mong mùa nào thung lũng cũng xanh tươi.', duration: 4.4 },
+      { speaker: 'b', text: 'Tôi chẳng mong gì lớn lao, chỉ mong mùa nào non sông cũng xanh tươi.', duration: 4.4 },
       { speaker: 'a', text: 'Lời ước hiền thế, hẳn dòng thác bạc cũng mỉm cười nghe thấy.', duration: 4.1 },
     ],
   },
@@ -415,8 +469,8 @@ export const CHATTER_SCRIPTS: readonly ChatterScript[] = [
     region: 'dai_vong_co',
     roles: ['scholar', 'pilgrim', 'elder'],
     lines: [
-      { speaker: 'a', text: 'Leo lên tới Đài Vọng Cổ mới thấy Đại Thung Lũng rộng lớn đến nhường nào.', duration: 4.4 },
-      { speaker: 'b', text: 'Kia là dòng sông uốn lượn, kia là mái chùa ẩn hiện trong mây, đẹp quá!', duration: 4.5 },
+      { speaker: 'a', text: 'Leo lên tới Đài Vọng Cổ mới thấy dải đất Thiên Lý rộng lớn đến nhường nào.', duration: 4.4 },
+      { speaker: 'b', text: 'Kia là dòng sông uốn lượn, xa hơn nữa là mái chùa và phố Hội đèn lồng!', duration: 4.5 },
       { speaker: 'a', text: 'Đợi đêm xuống ngọn đèn đỉnh núi cháy sáng, cảnh còn huyền diệu hơn.', duration: 4.3 },
     ],
   },
@@ -441,6 +495,188 @@ export const CHATTER_SCRIPTS: readonly ChatterScript[] = [
     ],
   },
 
+  // ---- Expansion 3.0 New Landmarks, Festivals, Weather & Travelers (20 new scripts) ----
+  {
+    id: 'region_dinh_swing',
+    region: 'dinh_lang_co',
+    lines: [
+      { speaker: 'a', text: 'Chiều nay sân Đình Làng mát quá, mấy đứa nhỏ lại rủ nhau đánh đu kìa!', duration: 4.3 },
+      { speaker: 'b', text: 'Nhớ hồi bé tôi cũng thích nhún đúng nhịp cho vút ngang cành đa.', duration: 4.3 },
+      { speaker: 'a', text: 'Lát nữa vào đình xin một quẻ xăm cầu cho cả làng mùa màng bội thu.', duration: 4.2 },
+    ],
+  },
+  {
+    id: 'region_mieu_co_fireflies',
+    region: 'mieu_co_suong_mu',
+    lines: [
+      { speaker: 'a', text: 'Đêm nay sương tan bớt, đom đóm quanh Miếu Cổ bay sáng như rắc vàng.', duration: 4.4 },
+      { speaker: 'b', text: 'Nghe Ông Địa kể ngày xưa đom đóm hay dẫn đường cho người lạc trong rừng trúc.', duration: 4.5 },
+      { speaker: 'a', text: 'Ánh sáng nhỏ mà ấm lòng người đi xa quá nhỉ.', duration: 3.9 },
+    ],
+  },
+  {
+    id: 'region_kiln_glaze',
+    region: 'lang_gom_bat_trang',
+    lines: [
+      { speaker: 'a', text: 'Nước men lam mẻ này lên đẹp quá, sáng bóng như mặt trời chiếu xuống sông.', duration: 4.4 },
+      { speaker: 'b', text: 'Đem mấy chiếc bình này xuôi xuống Chợ Nổi Miền Tây khách tranh nhau mua đấy!', duration: 4.4 },
+      { speaker: 'a', text: 'Bí quyết nằm ở lửa nung đều tay suốt ba đêm liền.', duration: 4.0 },
+    ],
+  },
+  {
+    id: 'region_nha_ruong_lute',
+    region: 'nha_ruong_co',
+    lines: [
+      { speaker: 'a', text: 'Dưới mái ngói Nhà Rường nghe tiếng đàn nguyệt trầm bổng thấy nhớ cố đô ghê.', duration: 4.4 },
+      { speaker: 'b', text: 'Gỗ mít chạm trổ trăm năm rồi mà mùi thơm vẫn dịu nhẹ quanh cột kèo.', duration: 4.4 },
+      { speaker: 'a', text: 'Mời ngồi trên phản gỗ làm thêm chén trà sen nóng nhé.', duration: 3.9 },
+    ],
+  },
+  {
+    id: 'region_huong_lanterns',
+    region: 'song_huong_ben_thuyen',
+    lines: [
+      { speaker: 'a', text: 'Dòng Sông Hương chiều nay lững lờ quá, thả đèn hoa đăng trôi êm ru.', duration: 4.3 },
+      { speaker: 'b', text: 'Ai thả chiếc đèn cũng gửi gắm một lời chúc hiền lành theo con nước.', duration: 4.3 },
+      { speaker: 'a', text: 'Ngắm ánh đèn xa dần về phía Chùa Cầu thật mơ màng.', duration: 4.0 },
+    ],
+  },
+  {
+    id: 'region_hoi_an_lanterns',
+    region: 'thuong_cang_hoi_an',
+    lines: [
+      { speaker: 'a', text: 'Đèn lồng lụa đủ màu treo dọc tường vàng phố Hội nhìn hoài không chán.', duration: 4.4 },
+      { speaker: 'b', text: 'Tàu buôn từ Nam ra Bắc đều dừng lại đây trao đổi trầm hương và lụa tốt.', duration: 4.5 },
+      { speaker: 'a', text: 'Có thẻ bài thương nhân Thiên Lý thì mua bán còn lời thêm nữa đấy!', duration: 4.2 },
+    ],
+  },
+  {
+    id: 'region_inn_rain_shelter',
+    region: 'quan_tro_dem_mua',
+    lines: [
+      { speaker: 'a', text: 'Ngồi trong Quán Trọ Đêm Mưa nghe tiếng giọt tí tách ngoài mái ngói thích thật.', duration: 4.5 },
+      { speaker: 'b', text: 'Vừa ăn bát cơm lam nóng vừa gieo bầu cua vui cả buổi tối!', duration: 4.2 },
+      { speaker: 'a', text: 'Lữ khách nào mệt chân cứ ghé đây trú mưa cho khô áo tơi.', duration: 4.1 },
+    ],
+  },
+  {
+    id: 'region_hai_van_clouds',
+    region: 'deo_may_hai_van',
+    lines: [
+      { speaker: 'a', text: 'Biển mây trắng xóa vắt ngang đỉnh Đèo Mây Hải Vân trông hùng vĩ quá.', duration: 4.3 },
+      { speaker: 'b', text: 'Nhìn xuống kia là vịnh xanh mở ra tít tắp tới tận chân trời.', duration: 4.2 },
+      { speaker: 'a', text: 'Chặng đường thiên lý tuy dài nhưng bước qua đây bao mệt nhọc đều tan hết.', duration: 4.4 },
+    ],
+  },
+  {
+    id: 'region_cham_relics',
+    region: 'thap_co_cham_pa',
+    lines: [
+      { speaker: 'a', text: 'Gạch đỏ tháp cổ xây khít đến nỗi cả nghìn năm rêu phong vẫn vững vàng.', duration: 4.4 },
+      { speaker: 'b', text: 'Nghe nói trong gian chính điện có bệ thờ cổ vật còn nguyên dấu ấn xưa.', duration: 4.4 },
+      { speaker: 'a', text: 'Kẻ hữu duyên bước vào nhớ giữ yên tĩnh để lắng nghe tiếng gió cổ thành.', duration: 4.3 },
+    ],
+  },
+  {
+    id: 'region_cho_noi_dawn',
+    region: 'cho_noi_mien_tay',
+    lines: [
+      { speaker: 'a', text: 'Sáng sớm Chợ Nổi ghe xuồng tấp nập, tiếng rao ngọt lịm vang cả mặt sông!', duration: 4.4 },
+      { speaker: 'b', text: 'Nước mắm nhĩ Phú Quốc ở đây giá gốc, chở ra miền Bắc là đắt hàng lắm.', duration: 4.4 },
+      { speaker: 'a', text: 'Ghé bến ăn chén chè hạt sen trước khi giăng buồm ra vịnh nhé bạn.', duration: 4.2 },
+    ],
+  },
+  {
+    id: 'region_nha_la_breeze',
+    region: 'lang_nha_la',
+    lines: [
+      { speaker: 'a', text: 'Dưới rặng dừa nước Làng Nhà Lá mát rượi, ngủ trưa trên chõng tre thì nhất rồi.', duration: 4.5 },
+      { speaker: 'b', text: 'Chiều nay gió Nam thổi lên, mùi hoa điên điển vàng thơm khắp đồng.', duration: 4.3 },
+      { speaker: 'a', text: 'Sống chậm rãi bên dòng kênh thế này thật bình yên.', duration: 3.9 },
+    ],
+  },
+  {
+    id: 'region_tram_dich_horses',
+    region: 'tram_dich_nam_bo',
+    lines: [
+      { speaker: 'a', text: 'Ngựa trạm được tắm mát chải lông kỹ rồi, đi đường xa chạy êm lắm.', duration: 4.3 },
+      { speaker: 'b', text: 'Thương lái nào chở nhiều hàng nặng thì thuê chiếc xe bò kéo cho chắc chắn.', duration: 4.4 },
+      { speaker: 'a', text: 'Hẹn chuyến tới gặp lại anh giao liên từ miền Bắc nhé!', duration: 4.0 },
+    ],
+  },
+  {
+    id: 'region_bay_sail',
+    region: 'vinh_bien_ngoc',
+    lines: [
+      { speaker: 'a', text: 'Hôm nay gió đông nam thuận lắm, thuyền buồm ra khơi lướt sóng vèo vèo!', duration: 4.3 },
+      { speaker: 'b', text: 'Sóng biển xanh ngọc vỗ bờ cát trắng nghe rì rào suốt cả ngày.', duration: 4.2 },
+      { speaker: 'a', text: 'Chiều hoàng hôn nhìn mặt biển lấp lánh vàng cam đẹp mê hồn.', duration: 4.1 },
+    ],
+  },
+  {
+    id: 'festival_tet_greetings',
+    festival: 'tet',
+    lines: [
+      { speaker: 'a', text: 'Chúc mừng năm mới! Xuân về cành đào nở thắm khắp sân làng mình rồi!', duration: 4.4 },
+      { speaker: 'b', text: 'Chúc bạn vạn sự bình an, buôn may bán đắt, chân cứng đá mềm trên dặm dài!', duration: 4.6 },
+      { speaker: 'a', text: 'Ra sân Đình Làng đánh đu rồi vào xin xăm đầu năm đi cho hên nhé!', duration: 4.2 },
+    ],
+  },
+  {
+    id: 'festival_ram_thang_bay',
+    festival: 'ram_thang_bay',
+    lines: [
+      { speaker: 'a', text: 'Đêm Rằm Tháng Bảy rồi, hoa đăng thả trôi sáng rực cả dòng sông từ Bắc vào Nam.', duration: 4.6 },
+      { speaker: 'b', text: 'Cả làng cùng viết điều ước bình an cầu cho cha mẹ và người thân mạnh khỏe.', duration: 4.5 },
+      { speaker: 'a', text: 'Lát nữa ra bến thả chung một chiếc đèn lồng nhé bạn hiền.', duration: 4.1 },
+    ],
+  },
+  {
+    id: 'weather_rain_cozy',
+    weather: 'rain',
+    lines: [
+      { speaker: 'a', text: 'Mưa rào mát trời quá! Có chiếc áo tơi lá cọ đi đường chẳng sợ ướt lạnh.', duration: 4.4 },
+      { speaker: 'b', text: 'Mưa thế này vào Quán Trọ Đêm Mưa hay Quán Trà Bác Năm trú một lát thì nhất!', duration: 4.5 },
+      { speaker: 'a', text: 'Ngồi nghe tiếng mưa gõ mái ngói rồi húp chén nước vối nóng ấm bụng ghê.', duration: 4.3 },
+    ],
+  },
+  {
+    id: 'weather_flood_season',
+    weather: 'flood',
+    lines: [
+      { speaker: 'a', text: 'Mùa Nước Nổi về rồi! Con sông dâng cao ngập tràn cả bãi bồi hai bên.', duration: 4.4 },
+      { speaker: 'b', text: 'Chèo thuyền tam bản lúc này qua lại giữa các xóm tiện hơn hẳn đi bộ đấy!', duration: 4.4 },
+      { speaker: 'a', text: 'Nước lên mang theo phù sa, sang mùa gặt lúa lại trĩu bông vàng rực.', duration: 4.3 },
+    ],
+  },
+  {
+    id: 'traveler_market_news_1',
+    isTraveler: true,
+    lines: [
+      { speaker: 'a', text: 'Bác đi từ đâu tới thế? Đường hôm nay có đông thương lái không?', duration: 4.1 },
+      { speaker: 'b', text: 'Tôi vừa qua Chợ Phiên! Gốm Bát Tràng với lụa Vạn Phúc đem vô Nam bán lời đậm lắm.', duration: 4.6 },
+      { speaker: 'a', text: 'Thế lượt về tôi phải gom ít nước mắm nhĩ miền Tây mang ra Bắc bán mới được!', duration: 4.4 },
+    ],
+  },
+  {
+    id: 'traveler_weather_news_2',
+    isTraveler: true,
+    lines: [
+      { speaker: 'b', text: 'Nghe đồn ngày mùng 1, 6, 11, 15, 21, 26 âm lịch chợ mở phiên giảm giá nhiều lắm.', duration: 4.6 },
+      { speaker: 'a', text: 'Đúng rồi! Lại còn nếu có quẻ Đại Cát ở Đình Làng thì gặp quý nhân dọc đường luôn.', duration: 4.5 },
+      { speaker: 'b', text: 'Chúc bạn chân cứng đá mềm, thượng lộ bình an nhé!', duration: 4.0 },
+    ],
+  },
+  {
+    id: 'traveler_road_tip_3',
+    isTraveler: true,
+    lines: [
+      { speaker: 'a', text: 'Đi qua ba cây cầu lớn hay hai bãi đá bước đều sang được bờ bên kia sông.', duration: 4.5 },
+      { speaker: 'b', text: 'Nếu thấy mỏi chân thì ghé bếp lửa nấu nắm cơm lam ăn hồi sức ngay.', duration: 4.3 },
+      { speaker: 'a', text: 'Thong dong mà ngắm non sông, mỗi vùng một vẻ đẹp riêng không trộn lẫn.', duration: 4.4 },
+    ],
+  },
+
   // ---- General Neighbor Fallbacks (2 original scripts) ----
   {
     id: 'general_neighbor_greeting',
@@ -453,7 +689,7 @@ export const CHATTER_SCRIPTS: readonly ChatterScript[] = [
   {
     id: 'general_neighbor_traveler',
     lines: [
-      { speaker: 'b', text: 'Nghe nói có vị lữ khách mới ghé thăm Đại Thung Lũng, trông hiền lành lắm.', duration: 4.3 },
+      { speaker: 'b', text: 'Nghe nói có vị lữ khách mới ghé thăm dải đất Thiên Lý, trông hiền lành lắm.', duration: 4.3 },
       { speaker: 'a', text: 'Ai tìm về đây cũng là mong chút yên tĩnh. Mình cứ tiếp đón thật ấm áp nhé.', duration: 4.5 },
       { speaker: 'b', text: 'Nhất định rồi, quê mình chẳng có gì nhiều ngoài trà ngon và tình người.', duration: 4.3 },
     ],
@@ -470,13 +706,16 @@ export interface ChatterContext {
   region?: LandmarkId;
   roleA?: NpcRole;
   roleB?: NpcRole;
+  festival?: FestivalKind;
+  weather?: WeatherKind;
+  isTraveler?: boolean;
 }
 
 /**
  * Picks a natural Vietnamese multi-turn chatter script for two NPCs meeting
- * at a given time-of-day phase. Prioritizes specific pair scripts (avoiding
- * recently played IDs when alternatives exist), then regional/role banter,
- * then phase-themed scripts, and finally general neighbor fallbacks.
+ * at a given time-of-day phase. Prioritizes specific pair scripts, then
+ * festival/weather/traveler banter, regional/role banter, phase scripts,
+ * and finally general neighbor fallbacks.
  */
 export function pickChatterScript(
   a: NpcId,
@@ -495,11 +734,25 @@ export function pickChatterScript(
   const pairPool = CHATTER_SCRIPTS.filter(
     (s) => pairMatches(s, a, b) && (!s.phases || s.phases.includes(phase)),
   );
+  const festivalPool =
+    context?.festival && context.festival !== 'none'
+      ? CHATTER_SCRIPTS.filter((s) => s.festival === context.festival)
+      : [];
+  const weatherPool =
+    context?.weather === 'rain' || context?.weather === 'flood'
+      ? CHATTER_SCRIPTS.filter((s) => s.weather === context.weather)
+      : [];
+  const travelerPool = context?.isTraveler
+    ? CHATTER_SCRIPTS.filter((s) => s.isTraveler === true)
+    : [];
   const regionPool =
     context?.region !== undefined
       ? CHATTER_SCRIPTS.filter(
           (s) =>
             !s.pair &&
+            !s.festival &&
+            !s.weather &&
+            !s.isTraveler &&
             s.region === context.region &&
             (!s.roles ||
               (context.roleA !== undefined && s.roles.includes(context.roleA)) ||
@@ -507,17 +760,36 @@ export function pickChatterScript(
         )
       : [];
   const phasePool = CHATTER_SCRIPTS.filter(
-    (s) => !s.pair && !s.region && s.phases && s.phases.includes(phase),
+    (s) =>
+      !s.pair &&
+      !s.region &&
+      !s.festival &&
+      !s.weather &&
+      !s.isTraveler &&
+      s.phases &&
+      s.phases.includes(phase),
   );
   const fallbackPool = CHATTER_SCRIPTS.filter(
-    (s) => !s.pair && !s.region && !s.phases,
+    (s) =>
+      !s.pair &&
+      !s.region &&
+      !s.phases &&
+      !s.festival &&
+      !s.weather &&
+      !s.isTraveler,
   );
 
   let chosenPool: readonly ChatterScript[];
   const roll = rng();
   if (pairPool.length > 0 && roll < 0.72) {
     chosenPool = filterRecent(pairPool);
-  } else if (regionPool.length > 0 && roll < 0.78) {
+  } else if (festivalPool.length > 0 && roll < 0.6) {
+    chosenPool = filterRecent(festivalPool);
+  } else if (weatherPool.length > 0 && roll < 0.55) {
+    chosenPool = filterRecent(weatherPool);
+  } else if (travelerPool.length > 0 && roll < 0.68) {
+    chosenPool = filterRecent(travelerPool);
+  } else if (regionPool.length > 0 && roll < 0.8) {
     chosenPool = filterRecent(regionPool);
   } else if (phasePool.length > 0 && roll < 0.94) {
     chosenPool = filterRecent(phasePool);

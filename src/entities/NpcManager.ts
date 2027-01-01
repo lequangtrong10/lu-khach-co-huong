@@ -5,7 +5,9 @@ import { QUESTS } from '../data/quests';
 import type { GameStateStore } from '../state/GameState';
 import type { QuestSystem } from '../systems/QuestSystem';
 import type {
+  FestivalKind,
   InteractableKind,
+  LandmarkId,
   NpcBehaviorState,
   NpcBubbleEvent,
   NpcDef,
@@ -14,10 +16,12 @@ import type {
   TimeOfDayPhase,
   TimeOfDayState,
   Vec3,
+  WeatherKind,
   WorldCollisionCircle,
 } from '../types';
 import { CollisionWorld } from '../world/CollisionWorld';
 import {
+  ROADS,
   STATIC_COLLIDERS,
   buildStaticBaseColliders,
   clampToPlayableWorld,
@@ -29,7 +33,7 @@ import {
 // ---------------------------------------------------------------------------
 
 const SOCIAL_RADIUS = 8.5;
-const SPATIAL_CELL_SIZE = 12.0;
+const SPATIAL_CELL_SIZE = 14.0;
 const CHAT_STAND_DIST = 2.3;
 const PLAYER_WITNESS_DIST = 18.0;
 const PAIR_COOLDOWN_MIN = 28.0;
@@ -43,17 +47,19 @@ const NPC_RADIUS = 0.52;
 const BUBBLE_HEIGHT_ADULT = 2.25;
 const BUBBLE_HEIGHT_CHILD = 1.85;
 
-// Performance & Legibility LOD constants for 50 NPCs
-const SHADOW_LOD_DIST = 55.0;
+// Performance & Legibility LOD constants for 105 NPCs
+const VIS_CULL_DIST = 165.0;
+const VIS_CULL_DIST_SQ = VIS_CULL_DIST * VIS_CULL_DIST;
+const SHADOW_LOD_DIST = 45.0;
 const SHADOW_LOD_DIST_SQ = SHADOW_LOD_DIST * SHADOW_LOD_DIST;
-const ANIM_LOD_DIST = 95.0;
+const ANIM_LOD_DIST = 85.0;
 const ANIM_LOD_DIST_SQ = ANIM_LOD_DIST * ANIM_LOD_DIST;
 const BUBBLE_MAX_DIST = 38.0;
 const BUBBLE_MAX_DIST_SQ = BUBBLE_MAX_DIST * BUBBLE_MAX_DIST;
 const BUBBLE_MAX_ACTIVE = 4;
 
 // ---------------------------------------------------------------------------
-// Pure angle & math helpers
+// Pure angle, math & ROAD_SPLINES route-building helpers
 // ---------------------------------------------------------------------------
 
 function normalizeAngle(a: number): number {
@@ -82,9 +88,101 @@ function distSqXZ(ax: number, az: number, bx: number, bz: number): number {
   return dx * dx + dz * dz;
 }
 
+interface RoadEdge {
+  to: LandmarkId;
+  points: ReadonlyArray<{ x: number; z: number }>;
+}
+
+let cachedRoadAdj: Map<LandmarkId, RoadEdge[]> | null = null;
+
+function getRoadAdjacency(): Map<LandmarkId, RoadEdge[]> {
+  if (cachedRoadAdj) return cachedRoadAdj;
+  const adj = new Map<LandmarkId, RoadEdge[]>();
+  const add = (from: LandmarkId, to: LandmarkId, pts: ReadonlyArray<{ x: number; z: number }>) => {
+    let list = adj.get(from);
+    if (!list) {
+      list = [];
+      adj.set(from, list);
+    }
+    list.push({ to, points: pts });
+  };
+  for (let i = 0; i < ROADS.length; i++) {
+    const r = ROADS[i];
+    add(r.from, r.to, r.points);
+    add(r.to, r.from, [...r.points].reverse());
+  }
+  cachedRoadAdj = adj;
+  return adj;
+}
+
+function findRoadSegmentPoints(
+  from: LandmarkId,
+  to: LandmarkId,
+): Array<{ x: number; z: number }> {
+  if (from === to) return [];
+  const adj = getRoadAdjacency();
+  const queue: Array<{ node: LandmarkId; path: RoadEdge[] }> = [{ node: from, path: [] }];
+  const visited = new Set<LandmarkId>([from]);
+
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    if (cur.node === to) {
+      const pts: Array<{ x: number; z: number }> = [];
+      for (const edge of cur.path) {
+        for (const p of edge.points) {
+          pts.push({ x: p.x, z: p.z });
+        }
+      }
+      return pts;
+    }
+    const edges = adj.get(cur.node) ?? [];
+    for (const edge of edges) {
+      if (!visited.has(edge.to)) {
+        visited.add(edge.to);
+        queue.push({ node: edge.to, path: [...cur.path, edge] });
+      }
+    }
+  }
+  return [];
+}
+
+/**
+ * Expands a landmark-level `travelRoute` into grounded XZ waypoints following
+ * the real `ROAD_SPLINES` network so travelers naturally cross bridges and fords!
+ */
+export function buildTravelRouteWaypoints(route: readonly LandmarkId[]): Vec3[] {
+  if (route.length < 2) return [];
+  const rawPts: Array<{ x: number; z: number }> = [];
+  for (let i = 0; i < route.length; i++) {
+    const from = route[i];
+    const to = route[(i + 1) % route.length];
+    const seg = findRoadSegmentPoints(from, to);
+    for (let k = 0; k < seg.length; k++) {
+      rawPts.push(seg[k]);
+    }
+  }
+  if (rawPts.length === 0) return [];
+
+  // Thin consecutive waypoints to >= 3.2m apart for crisp smooth walking
+  const out: Vec3[] = [];
+  const minStepSq = 3.2 * 3.2;
+  for (let i = 0; i < rawPts.length; i++) {
+    const p = rawPts[i];
+    if (out.length === 0) {
+      out.push({ x: p.x, y: getWalkableHeight(p.x, p.z), z: p.z });
+      continue;
+    }
+    const prev = out[out.length - 1];
+    if (distSqXZ(prev.x, prev.z, p.x, p.z) >= minStepSq) {
+      out.push({ x: p.x, y: getWalkableHeight(p.x, p.z), z: p.z });
+    }
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // Pure Testable Autonomous NPC Social Engine (zero Three.js usage)
-// Uses 2D Spatial Hash Grid (cellSize = 12m) for O(n) neighbor pairing.
+// Uses 2D Spatial Hash Grid (cellSize = 14m) for O(n) neighbor pairing.
 // ---------------------------------------------------------------------------
 
 export interface ActiveConversationInfo {
@@ -100,8 +198,14 @@ export interface ActiveConversationInfo {
   totalTurns: number;
 }
 
+export interface SocialEnvContext {
+  festival?: FestivalKind;
+  weather?: WeatherKind;
+}
+
 interface InternalNpcAgent {
   def: NpcDef;
+  waypoints: Vec3[];
   position: Vec3;
   yaw: number;
   targetYaw: number;
@@ -151,7 +255,7 @@ export class NpcSocialBrain {
   private convSeq = 0;
   private openingChatTriggered = false;
   private elapsedClock = 0;
-  private lastPlayerPos: Vec3 = { x: 0, y: 0, z: 11 };
+  private lastPlayerPos: Vec3 = { x: 0, y: 4.2, z: -229 };
 
   constructor(
     defs: readonly NpcDef[] = NPCS,
@@ -181,39 +285,74 @@ export class NpcSocialBrain {
     this.openingChatTriggered = false;
     this.elapsedClock = 0;
 
+    const bacNamDef = this.defs.find((d) => d.id === 'bac_nam');
+    const coMayDef = this.defs.find((d) => d.id === 'co_may');
+
     for (const def of this.defs) {
+      const roadWaypoints =
+        def.isTraveler && def.travelRoute && def.travelRoute.length >= 2
+          ? buildTravelRouteWaypoints(def.travelRoute)
+          : [];
+      const waypoints =
+        roadWaypoints.length >= 2 ? roadWaypoints : def.patrolPoints;
+
+      let patrolIndex = 0;
+      if (roadWaypoints.length >= 2) {
+        let bestDist = Infinity;
+        for (let i = 0; i < roadWaypoints.length; i++) {
+          const dSq = distSqXZ(
+            def.homePos.x,
+            def.homePos.z,
+            roadWaypoints[i].x,
+            roadWaypoints[i].z,
+          );
+          if (dSq < bestDist) {
+            bestDist = dSq;
+            patrolIndex = i;
+          }
+        }
+      }
+
       const startPos: Vec3 = {
         x: def.homePos.x,
         y: getWalkableHeight(def.homePos.x, def.homePos.z),
         z: def.homePos.z,
       };
-      // Face gently toward village center (or opening partner)
-      const faceYaw =
-        def.id === 'bac_nam'
-          ? Math.atan2(-2.5 - startPos.x, -1.5 - startPos.z)
-          : def.id === 'co_may'
-            ? Math.atan2(4.5 - startPos.x, -3.5 - startPos.z)
-            : def.patrolPoints.length > 1
-              ? Math.atan2(
-                  def.patrolPoints[1].x - startPos.x,
-                  def.patrolPoints[1].z - startPos.z,
-                )
-              : Math.atan2(0 - startPos.x, 10 - startPos.z);
+
+      let faceYaw = Math.atan2(0 - startPos.x, -229 - startPos.z);
+      if (def.id === 'bac_nam' && coMayDef) {
+        faceYaw = Math.atan2(
+          coMayDef.homePos.x - startPos.x,
+          coMayDef.homePos.z - startPos.z,
+        );
+      } else if (def.id === 'co_may' && bacNamDef) {
+        faceYaw = Math.atan2(
+          bacNamDef.homePos.x - startPos.x,
+          bacNamDef.homePos.z - startPos.z,
+        );
+      } else if (waypoints.length > 1) {
+        const nextIdx = (patrolIndex + 1) % waypoints.length;
+        faceYaw = Math.atan2(
+          waypoints[nextIdx].x - startPos.x,
+          waypoints[nextIdx].z - startPos.z,
+        );
+      }
 
       this.agents.set(def.id, {
         def,
+        waypoints,
         position: startPos,
         yaw: faceYaw,
         targetYaw: faceYaw,
-        state: 'idle',
-        patrolIndex: 0,
-        // Keep opening pair standing warmly in view of starting camera
+        state: def.isTraveler && waypoints.length > 1 ? 'patrol' : 'idle',
+        patrolIndex,
         idleTimer:
           def.id === 'bac_nam' || def.id === 'co_may'
             ? 8.0
-            : 2.0 + this.rng() * 5.0,
+            : def.isTraveler
+              ? 0.2
+              : 2.0 + this.rng() * 5.0,
         waveTimer: 0,
-        // Delay spontaneous village chats slightly so opening pair owns the stage
         selfCooldown:
           def.id === 'bac_nam' || def.id === 'co_may'
             ? 5.0
@@ -251,6 +390,7 @@ export class NpcSocialBrain {
     playerPos: Vec3,
     phase: TimeOfDayPhase,
     collisionOrExtras?: CollisionWorld | WorldCollisionCircle[],
+    envContext?: SocialEnvContext,
   ): void {
     const safeDt = Math.max(0, Math.min(0.1, dt));
     if (safeDt === 0) return;
@@ -266,7 +406,6 @@ export class NpcSocialBrain {
       ? collisionOrExtras
       : undefined;
 
-    // Tick cooldowns
     for (const [key, val] of this.pairCooldowns.entries()) {
       const next = val - safeDt;
       if (next <= 0) this.pairCooldowns.delete(key);
@@ -283,7 +422,7 @@ export class NpcSocialBrain {
     // Trigger organic opening neighbor conversation between Bác Năm and Cô Mây (~3.5s after start)
     if (!this.openingChatTriggered && this.elapsedClock >= OPENING_CHAT_DELAY) {
       this.openingChatTriggered = true;
-      this.forceStartConversation('bac_nam', 'co_may', phase);
+      this.forceStartConversation('bac_nam', 'co_may', phase, envContext);
     }
 
     // Update active conversations
@@ -337,17 +476,18 @@ export class NpcSocialBrain {
           );
         }
       } else {
-        // Face each other gently while talking
         const dx = b.position.x - a.position.x;
         const dz = b.position.z - a.position.z;
         a.targetYaw = Math.atan2(dx, dz);
         b.targetYaw = Math.atan2(-dx, -dz);
 
-        // Count witnessed chat once when player is close enough
         if (!conv.witnessedCounted) {
           const midX = (a.position.x + b.position.x) * 0.5;
           const midZ = (a.position.z + b.position.z) * 0.5;
-          if (distSqXZ(playerPos.x, playerPos.z, midX, midZ) <= PLAYER_WITNESS_DIST * PLAYER_WITNESS_DIST) {
+          if (
+            distSqXZ(playerPos.x, playerPos.z, midX, midZ) <=
+            PLAYER_WITNESS_DIST * PLAYER_WITNESS_DIST
+          ) {
             conv.witnessedCounted = true;
             this.callbacks.onChatWitnessed?.(conv.pairId, conv.a, conv.b);
           }
@@ -383,22 +523,22 @@ export class NpcSocialBrain {
       this.endConversation(item.pairId, item.wave);
     }
 
-    // O(n) neighbor pairing using 2D Spatial Hash Grid (cellSize = 12m)
-    this.tryPairNearbyNpcs(phase);
+    // O(n) neighbor pairing using 2D Spatial Hash Grid (cellSize = 14m)
+    this.tryPairNearbyNpcs(phase, envContext);
 
     // Update individual NPC locomotion & idle timers
     for (const agent of this.agents.values()) {
       switch (agent.state) {
         case 'idle': {
           agent.idleTimer -= safeDt;
-          if (agent.idleTimer <= 0 && agent.def.patrolPoints.length > 1) {
-            agent.patrolIndex = (agent.patrolIndex + 1) % agent.def.patrolPoints.length;
+          if (agent.idleTimer <= 0 && agent.waypoints.length > 1) {
+            agent.patrolIndex = (agent.patrolIndex + 1) % agent.waypoints.length;
             agent.state = 'patrol';
           }
           break;
         }
         case 'patrol': {
-          const target = agent.def.patrolPoints[agent.patrolIndex];
+          const target = agent.waypoints[agent.patrolIndex];
           if (!target) {
             agent.state = 'idle';
             agent.idleTimer = 3.0;
@@ -414,16 +554,30 @@ export class NpcSocialBrain {
             1.0,
           );
           if (arrived) {
-            agent.state = 'idle';
-            agent.idleTimer = 3.2 + this.rng() * 5.0;
+            if (agent.def.isTraveler) {
+              // Travelers walk smoothly from road waypoint to road waypoint!
+              agent.patrolIndex = (agent.patrolIndex + 1) % agent.waypoints.length;
+              // Tiny pause only at major turns / route wraps
+              if (agent.patrolIndex === 0) {
+                agent.state = 'idle';
+                agent.idleTimer = 1.8 + this.rng() * 2.2;
+              }
+            } else {
+              agent.state = 'idle';
+              agent.idleTimer = 3.2 + this.rng() * 5.0;
+            }
           }
           break;
         }
         case 'wave': {
           agent.waveTimer -= safeDt;
           if (agent.waveTimer <= 0) {
-            agent.state = 'idle';
-            agent.idleTimer = 2.0 + this.rng() * 3.5;
+            if (agent.def.isTraveler && agent.waypoints.length > 1) {
+              agent.state = 'patrol';
+            } else {
+              agent.state = 'idle';
+              agent.idleTimer = 2.0 + this.rng() * 3.5;
+            }
           }
           break;
         }
@@ -438,7 +592,6 @@ export class NpcSocialBrain {
           break;
       }
 
-      // Smoothly turn yaw and keep strictly grounded
       agent.yaw = lerpAngle(agent.yaw, agent.targetYaw, safeDt * 6.5);
       agent.position.y = getWalkableHeight(agent.position.x, agent.position.z);
     }
@@ -505,7 +658,6 @@ export class NpcSocialBrain {
     const desired = candidates.slice(0, BUBBLE_MAX_ACTIVE);
     const desiredIds = new Set<NpcId>(desired.map((d) => d.event.npcId));
 
-    // Hide any previously shown bubbles that fell out of range or top-4 cap
     for (const oldId of Array.from(this.visibleBubbleSpeakers)) {
       if (!desiredIds.has(oldId)) {
         this.visibleBubbleSpeakers.delete(oldId);
@@ -513,7 +665,6 @@ export class NpcSocialBrain {
       }
     }
 
-    // Emit show/update for active top-4 closest bubbles
     for (let i = 0; i < desired.length; i++) {
       const ev = desired[i].event;
       this.visibleBubbleSpeakers.add(ev.npcId);
@@ -521,8 +672,7 @@ export class NpcSocialBrain {
     }
   }
 
-  private tryPairNearbyNpcs(phase: TimeOfDayPhase): void {
-    // Rebuild 2D spatial hash grid for free NPCs (O(n))
+  private tryPairNearbyNpcs(phase: TimeOfDayPhase, envContext?: SocialEnvContext): void {
     this.spatialGrid.clear();
     const invCell = 1 / SPATIAL_CELL_SIZE;
     const free: InternalNpcAgent[] = [];
@@ -557,7 +707,6 @@ export class NpcSocialBrain {
       let bestPartner: InternalNpcAgent | null = null;
       let bestScore = Infinity;
 
-      // Only inspect 3x3 adjacent spatial cells (bounded O(1) neighbors per agent)
       for (let ox = -1; ox <= 1; ox++) {
         for (let oz = -1; oz <= 1; oz++) {
           const bucket = this.spatialGrid.get(cellKey2D(cx + ox, cz + oz));
@@ -593,19 +742,24 @@ export class NpcSocialBrain {
       }
 
       if (bestPartner) {
-        this.startConversation(a, bestPartner, phase);
+        this.startConversation(a, bestPartner, phase, envContext);
       }
     }
   }
 
-  forceStartConversation(aId: NpcId, bId: NpcId, phase: TimeOfDayPhase): boolean {
+  forceStartConversation(
+    aId: NpcId,
+    bId: NpcId,
+    phase: TimeOfDayPhase,
+    envContext?: SocialEnvContext,
+  ): boolean {
     const a = this.agents.get(aId);
     const b = this.agents.get(bId);
     if (!a || !b) return false;
     if (a.state === 'talking_player' || b.state === 'talking_player') return false;
     if (a.pairId) this.endConversation(a.pairId, false);
     if (b.pairId) this.endConversation(b.pairId, false);
-    this.startConversation(a, b, phase);
+    this.startConversation(a, b, phase, envContext);
     return true;
   }
 
@@ -613,11 +767,10 @@ export class NpcSocialBrain {
     a: InternalNpcAgent,
     b: InternalNpcAgent,
     phase: TimeOfDayPhase,
+    envContext?: SocialEnvContext,
   ): void {
-    const region =
-      a.def.homeLandmark === b.def.homeLandmark
-        ? a.def.homeLandmark
-        : a.def.homeLandmark;
+    const region = a.def.homeLandmark;
+    const isTraveler = Boolean(a.def.isTraveler || b.def.isTraveler);
 
     const script = pickChatterScript(
       a.def.id,
@@ -629,10 +782,13 @@ export class NpcSocialBrain {
         region,
         roleA: a.def.role,
         roleB: b.def.role,
+        festival: envContext?.festival,
+        weather: envContext?.weather,
+        isTraveler,
       },
     );
     this.recentScriptIds.add(script.id);
-    if (this.recentScriptIds.size > 16) {
+    if (this.recentScriptIds.size > 20) {
       const first = this.recentScriptIds.values().next().value;
       if (first) this.recentScriptIds.delete(first);
     }
@@ -689,6 +845,8 @@ export class NpcSocialBrain {
         if (withWave) {
           agent.state = 'wave';
           agent.waveTimer = WAVE_DURATION;
+        } else if (agent.def.isTraveler && agent.waypoints.length > 1) {
+          agent.state = 'patrol';
         } else {
           agent.state = 'idle';
           agent.idleTimer = 1.8 + this.rng() * 2.5;
@@ -718,8 +876,12 @@ export class NpcSocialBrain {
     const agent = this.agents.get(npcId);
     if (!agent) return;
     if (agent.state === 'talking_player') {
-      agent.state = 'idle';
-      agent.idleTimer = 2.6 + this.rng() * 2.4;
+      if (agent.def.isTraveler && agent.waypoints.length > 1) {
+        agent.state = 'patrol';
+      } else {
+        agent.state = 'idle';
+        agent.idleTimer = 2.6 + this.rng() * 2.4;
+      }
       agent.selfCooldown = Math.max(agent.selfCooldown, 4.5);
     }
   }
@@ -736,14 +898,13 @@ export class NpcSocialBrain {
     const dx = tx - agent.position.x;
     const dz = tz - agent.position.z;
     const dist = Math.hypot(dx, dz);
-    if (dist < 0.35) return true;
+    if (dist < (agent.def.isTraveler ? 0.9 : 0.35)) return true;
 
     const speed = agent.def.walkSpeed * speedMult;
     const stepLen = Math.min(dist, speed * dt);
     let nx = agent.position.x + (dx / dist) * stepLen;
     let nz = agent.position.z + (dz / dist) * stepLen;
 
-    // Smooth steering/sliding against walls, stalls, trees & boulders via CollisionWorld
     const resolved = collisionWorld.resolveCircleMove(nx, nz, NPC_RADIUS, 3);
     nx = resolved.x;
     nz = resolved.z;
@@ -767,7 +928,6 @@ export class NpcSocialBrain {
       }
     }
 
-    // Fallback check against any static circle not in custom CollisionWorld
     if (!collisionWorld.getCount()) {
       for (let i = 0; i < STATIC_COLLIDERS.length; i++) {
         const c = STATIC_COLLIDERS[i];
@@ -834,10 +994,6 @@ export class NpcSocialBrain {
     return out;
   }
 
-  /**
-   * Returns active NPC-to-NPC chats sorted by distance to player,
-   * capped at the 4 closest chats within 38m so UI stays calm & legible.
-   */
   getActiveConversations(playerPos: Vec3 = this.lastPlayerPos): ActiveConversationInfo[] {
     const items: Array<{ distSq: number; info: ActiveConversationInfo }> = [];
     for (const conv of this.conversations.values()) {
@@ -874,7 +1030,6 @@ export class NpcSocialBrain {
     return items.slice(0, BUBBLE_MAX_ACTIVE).map((x) => x.info);
   }
 
-  /** Returns total raw active conversations across the entire valley (useful for telemetry/tests). */
   getTotalConversationCount(): number {
     return this.conversations.size;
   }
@@ -939,7 +1094,7 @@ interface NpcVisualRig {
 }
 
 // ---------------------------------------------------------------------------
-// 3D Stylized Vietnamese NPC Manager (50 NPCs, shared pools, LODs)
+// 3D Stylized Vietnamese NPC Manager (105 NPCs, shared pools, full LODs)
 // ---------------------------------------------------------------------------
 
 export class NpcManager {
@@ -1021,7 +1176,6 @@ export class NpcManager {
   }
 
   private buildAllNpcMeshes(): void {
-    // Shared materials across all 50 NPCs
     const skinMat = this.getStdMat('#e9c4a6', 0.78, 0);
     const hairMat = this.getStdMat('#2b2420', 0.85, 0);
     const nonLaMat = this.getStdMat('#d9b97e', 0.86, 0, true);
@@ -1046,7 +1200,6 @@ export class NpcManager {
     const eyeMat = new THREE.MeshBasicMaterial({ color: '#1c1816' });
     this.matPool.set('basic|eye', eyeMat);
 
-    // Shared BufferGeometries across all 50 NPCs
     const shadowGeo = this.getGeo('shadow', () => new THREE.CircleGeometry(0.56, 12));
     const headGeo = this.getGeo('head', () => new THREE.SphereGeometry(0.24, 12, 10));
     const eyeGeo = this.getGeo('eye', () => new THREE.SphereGeometry(0.025, 6, 5));
@@ -1067,7 +1220,6 @@ export class NpcManager {
     const bunGeo = this.getGeo('bun', () => new THREE.SphereGeometry(0.095, 8, 6));
     const pinGeo = this.getGeo('pin', () => new THREE.CylinderGeometry(0.012, 0.012, 0.26, 5));
 
-    // Shared prop geometries
     const basketGeo = this.getGeo('basket', () => new THREE.CylinderGeometry(0.16, 0.12, 0.18, 9));
     const herbsGeo = this.getGeo('herbs', () => new THREE.SphereGeometry(0.14, 7, 5));
     const scrollGeo = this.getGeo('scroll', () => new THREE.CylinderGeometry(0.075, 0.075, 0.72, 8));
@@ -1086,14 +1238,14 @@ export class NpcManager {
     const vaseGeo = this.getGeo('vase', () => new THREE.CylinderGeometry(0.06, 0.095, 0.26, 9));
     const fluteGeo = this.getGeo('flute', () => new THREE.CylinderGeometry(0.018, 0.018, 0.52, 6));
     const fanGeo = this.getGeo('fan', () => new THREE.BoxGeometry(0.26, 0.16, 0.018));
+    const packGeo = this.getGeo('pack', () => new THREE.BoxGeometry(0.32, 0.36, 0.16));
 
     for (const def of NPCS) {
       const root = new THREE.Group();
       root.name = `npc_${def.id}`;
-      const scale = def.role === 'child' ? 0.78 : 1.0;
+      const scale = def.role === 'child' ? 0.78 : def.id === 'ong_dia' ? 1.06 : 1.0;
       const shadowMeshes: THREE.Mesh[] = [];
 
-      // Ground contact shadow (always visible & super cheap)
       const shadow = new THREE.Mesh(shadowGeo, shadowMat);
       shadow.rotation.x = -Math.PI * 0.5;
       shadow.position.y = 0.03;
@@ -1106,33 +1258,28 @@ export class NpcManager {
       const primaryMat = this.getStdMat(def.primaryColor, 0.82, 0);
       const secondaryMat = this.getStdMat(def.secondaryColor, 0.76, 0);
 
-      // Lower robe / áo dài skirt
       const skirt = new THREE.Mesh(skirtGeo, primaryMat);
       skirt.position.y = 0.46;
       skirt.receiveShadow = true;
       shadowMeshes.push(skirt);
       bodyPivot.add(skirt);
 
-      // Upper tunic torso
       const torso = new THREE.Mesh(torsoGeo, primaryMat);
       torso.position.y = 1.08;
       torso.receiveShadow = true;
       shadowMeshes.push(torso);
       bodyPivot.add(torso);
 
-      // Waist sash / belt
       const sash = new THREE.Mesh(sashGeo, secondaryMat);
       sash.rotation.x = Math.PI * 0.5;
       sash.position.y = 0.88;
       bodyPivot.add(sash);
 
-      // Collar scarf
       const collar = new THREE.Mesh(collarGeo, secondaryMat);
       collar.rotation.x = Math.PI * 0.5;
       collar.position.y = 1.33;
       bodyPivot.add(collar);
 
-      // Articulated arms
       const leftArm = new THREE.Group();
       leftArm.position.set(-0.27, 1.28, 0);
       const lSleeve = new THREE.Mesh(armGeo, primaryMat);
@@ -1155,7 +1302,6 @@ export class NpcManager {
       rightArm.add(rHand);
       bodyPivot.add(rightArm);
 
-      // Head group
       const headGroup = new THREE.Group();
       headGroup.position.y = 1.56;
       const head = new THREE.Mesh(headGeo, skinMat);
@@ -1169,7 +1315,6 @@ export class NpcManager {
       eyeR.position.set(0.075, 0.02, 0.21);
       headGroup.add(eyeR);
 
-      // Headgear by hatStyle
       if (def.hatStyle === 'non_la') {
         const cone = new THREE.Mesh(nonLaGeo, nonLaMat);
         cone.position.y = 0.21;
@@ -1205,7 +1350,7 @@ export class NpcManager {
       }
       bodyPivot.add(headGroup);
 
-      // Role / Story Props (using shared pooled geometries & materials)
+      // Role / Story Props (100% shared pooled geometries & materials)
       let pinwheel: THREE.Group | undefined;
       switch (def.id) {
         case 'bac_nam': {
@@ -1227,7 +1372,8 @@ export class NpcManager {
           leftArm.add(bolt);
           break;
         }
-        case 'chu_ba': {
+        case 'chu_ba':
+        case 'ba_chu_tro': {
           const handle = new THREE.Mesh(stickGeo, woodMat);
           handle.rotation.x = 0.85;
           handle.position.set(0, -0.44, 0.18);
@@ -1299,19 +1445,51 @@ export class NpcManager {
           leftArm.add(vase);
           break;
         }
-        case 'cu_do': {
-          const scroll = new THREE.Mesh(smallScrollGeo, scrollPaperMat);
-          scroll.rotation.z = Math.PI * 0.5;
-          scroll.position.set(0, -0.48, 0.16);
-          leftArm.add(scroll);
+        case 'cu_do':
+        case 'ong_dia': {
           const fan = new THREE.Mesh(fanGeo, secondaryMat);
           fan.position.set(0, -0.46, 0.22);
           fan.rotation.x = -0.35;
           rightArm.add(fan);
+          if (def.id === 'cu_do') {
+            const scroll = new THREE.Mesh(smallScrollGeo, scrollPaperMat);
+            scroll.rotation.z = Math.PI * 0.5;
+            scroll.position.set(0, -0.48, 0.16);
+            leftArm.add(scroll);
+          } else {
+            const gourd = new THREE.Mesh(potGeo, secondaryMat);
+            gourd.position.set(0, -0.44, 0.18);
+            leftArm.add(gourd);
+          }
+          break;
+        }
+        case 'thuong_nhan_ha': {
+          const bolt = new THREE.Mesh(silkBoltGeo, secondaryMat);
+          bolt.rotation.x = Math.PI * 0.5;
+          bolt.position.set(0, -0.42, 0.14);
+          leftArm.add(bolt);
+          const vase = new THREE.Mesh(vaseGeo, celadonMat);
+          vase.scale.setScalar(0.8);
+          vase.position.set(0, -0.46, 0.16);
+          rightArm.add(vase);
+          break;
+        }
+        case 'tram_truong': {
+          const tube = new THREE.Mesh(smallScrollGeo, scrollPaperMat);
+          tube.position.set(0, 1.08, -0.25);
+          tube.rotation.z = 0.55;
+          bodyPivot.add(tube);
+          const pack = new THREE.Mesh(packGeo, secondaryMat);
+          pack.position.set(0, 1.02, -0.26);
+          bodyPivot.add(pack);
           break;
         }
         default: {
-          // Light pooled role props for ambient regional villagers
+          if (def.isTraveler) {
+            const pack = new THREE.Mesh(packGeo, secondaryMat);
+            pack.position.set(0, 1.04, -0.25);
+            bodyPivot.add(pack);
+          }
           if (def.role === 'herbalist' || def.role === 'farmer') {
             const basket = new THREE.Mesh(basketGeo, secondaryMat);
             basket.position.set(-0.03, -0.48, 0.16);
@@ -1337,8 +1515,8 @@ export class NpcManager {
             scroll.rotation.z = Math.PI * 0.5;
             scroll.position.set(0, -0.48, 0.16);
             leftArm.add(scroll);
-          } else if (def.role === 'merchant') {
-            const vase = new THREE.Mesh(vaseGeo, secondaryMat);
+          } else if (def.role === 'merchant' || def.role === 'potter' || def.role === 'trader') {
+            const vase = new THREE.Mesh(vaseGeo, def.role === 'potter' ? celadonMat : secondaryMat);
             vase.scale.setScalar(0.8);
             vase.position.set(0, -0.44, 0.16);
             leftArm.add(vase);
@@ -1347,7 +1525,6 @@ export class NpcManager {
         }
       }
 
-      // Floating indicator sprite above NPC head (only needed for story NPCs + active chat)
       const indicatorMat = new THREE.SpriteMaterial({
         map: this.badgeTextures.available,
         transparent: true,
@@ -1360,7 +1537,6 @@ export class NpcManager {
       indicatorSprite.visible = false;
       root.add(indicatorSprite);
 
-      // Shadow LOD defaults to false; toggled dynamically within 55m
       for (let i = 0; i < shadowMeshes.length; i++) {
         shadowMeshes[i].castShadow = false;
       }
@@ -1435,7 +1611,11 @@ export class NpcManager {
     collisionOrExtras?: CollisionWorld | WorldCollisionCircle[],
   ): void {
     this.animFrameCounter = (this.animFrameCounter + 1) & 0x3fffffff;
-    this.brain.step(dt, elapsedSec, playerPos, timeState.phase, collisionOrExtras);
+    const cal = this.store.getCalendarWeatherState();
+    this.brain.step(dt, elapsedSec, playerPos, timeState.phase, collisionOrExtras, {
+      festival: cal.festival,
+      weather: cal.weather,
+    });
     this.refreshIndicators();
 
     for (let i = 0; i < NPCS.length; i++) {
@@ -1444,13 +1624,18 @@ export class NpcManager {
       const pos = this.brain.getNpcPosition(def.id);
       if (!rig || !pos) continue;
 
+      const dSq = distSqXZ(playerPos.x, playerPos.z, pos.x, pos.z);
+
+      // Visibility culling: hide distant NPCs beyond 165m
+      const isVisible = dSq <= VIS_CULL_DIST_SQ;
+      rig.root.visible = isVisible;
+      if (!isVisible) continue;
+
       const yaw = this.brain.getNpcYaw(def.id);
       rig.root.position.set(pos.x, pos.y, pos.z);
       rig.root.rotation.y = yaw;
 
-      const dSq = distSqXZ(playerPos.x, playerPos.z, pos.x, pos.z);
-
-      // Dynamic shadow LOD: castShadow ONLY within 55m of player
+      // Shadow LOD: castShadow ONLY within 45m of player
       const shouldCastShadow = dSq <= SHADOW_LOD_DIST_SQ;
       if (shouldCastShadow !== rig.castShadowEnabled) {
         rig.castShadowEnabled = shouldCastShadow;
@@ -1460,7 +1645,7 @@ export class NpcManager {
         }
       }
 
-      // Animation LOD: throttle limb/bob updates beyond 95m of player
+      // Animation LOD: throttle limb/bob updates beyond 85m of player
       if (dSq > ANIM_LOD_DIST_SQ && (this.animFrameCounter + i) % 6 !== 0) {
         continue;
       }

@@ -15,6 +15,11 @@ export interface RaycastHitResult {
   id?: string;
 }
 
+export interface ColliderHeightOptions {
+  jumpable?: boolean;
+  maxY?: number;
+}
+
 interface InternalEntry {
   order: number;
   collider: ColliderDef;
@@ -36,7 +41,8 @@ function cellKey(cx: number, cz: number): string {
 }
 
 /**
- * Pure 2D (XZ-plane) Spatial Hash Collision World supporting circles and oriented boxes (OBB).
+ * Pure 2D (XZ-plane) Spatial Hash Collision World supporting circles and oriented boxes (OBB),
+ * optional jumpable/maxY metadata, and per-call ignoreTags filtering.
  * Zero Three.js imports so Vitest and Node tooling can execute it directly.
  *
  * Orientation convention matches Three.js Y-up right-handed rotation.y = yaw:
@@ -57,7 +63,14 @@ export class CollisionWorld {
     this.invCellSize = 1 / this.cellSize;
   }
 
-  addCircle(id: string, x: number, z: number, radius: number, tag?: string): void {
+  addCircle(
+    id: string,
+    x: number,
+    z: number,
+    radius: number,
+    tag?: string,
+    opts?: ColliderHeightOptions,
+  ): void {
     const collider: CircleCollider = {
       kind: 'circle',
       id,
@@ -65,6 +78,8 @@ export class CollisionWorld {
       z,
       radius: Math.max(0.01, radius),
       tag,
+      jumpable: opts?.jumpable,
+      maxY: opts?.maxY,
     };
     this.addCollider(collider);
   }
@@ -77,6 +92,7 @@ export class CollisionWorld {
     halfD: number,
     yaw = 0,
     tag?: string,
+    opts?: ColliderHeightOptions,
   ): void {
     const collider: BoxCollider = {
       kind: 'box',
@@ -87,6 +103,8 @@ export class CollisionWorld {
       halfD: Math.max(0.01, halfD),
       yaw,
       tag,
+      jumpable: opts?.jumpable,
+      maxY: opts?.maxY,
     };
     this.addCollider(collider);
   }
@@ -158,6 +176,10 @@ export class CollisionWorld {
     }
 
     this.entries.set(stored.id, entry);
+  }
+
+  getColliderById(id: string): ColliderDef | undefined {
+    return this.entries.get(id)?.collider;
   }
 
   removeById(id: string): void {
@@ -246,14 +268,23 @@ export class CollisionWorld {
     return dlx * dlx + dlz * dlz < radius * radius;
   }
 
-  getCollidersInRadius(x: number, z: number, radius: number): ColliderDef[] {
+  getCollidersInRadius(
+    x: number,
+    z: number,
+    radius: number,
+    ignoreTags?: ReadonlySet<string>,
+  ): ColliderDef[] {
     const r = Math.max(0, radius);
     const candidates = this.queryEntriesInAABB(x - r, x + r, z - r, z + r);
     const out: ColliderDef[] = [];
     for (let i = 0; i < candidates.length; i++) {
       const entry = candidates[i];
+      const c = entry.collider;
+      if (ignoreTags && c.tag !== undefined && ignoreTags.has(c.tag)) {
+        continue;
+      }
       if (this.intersectsCircle(entry, x, z, r)) {
-        out.push(entry.collider);
+        out.push(c);
       }
     }
     return out;
@@ -264,6 +295,7 @@ export class CollisionWorld {
     z: number,
     radius: number,
     iterations = 4,
+    ignoreTags?: ReadonlySet<string>,
   ): CircleMoveResult {
     let px = x;
     let pz = z;
@@ -278,6 +310,9 @@ export class CollisionWorld {
       for (let i = 0; i < candidates.length; i++) {
         const entry = candidates[i];
         const c = entry.collider;
+        if (ignoreTags && c.tag !== undefined && ignoreTags.has(c.tag)) {
+          continue;
+        }
 
         if (c.kind === 'circle') {
           const dx = px - c.x;
@@ -471,11 +506,21 @@ export class CollisionWorld {
     return { hit: false, t: 1, x: x1, z: z1 };
   }
 
-  isPointBlocked(x: number, z: number, margin = 0.2): boolean {
+  isPointBlocked(
+    x: number,
+    z: number,
+    margin = 0.2,
+    ignoreTags?: ReadonlySet<string>,
+  ): boolean {
     const r = Math.max(0.01, margin);
     const candidates = this.queryEntriesInAABB(x - r, x + r, z - r, z + r);
     for (let i = 0; i < candidates.length; i++) {
-      if (this.intersectsCircle(candidates[i], x, z, r)) {
+      const entry = candidates[i];
+      const c = entry.collider;
+      if (ignoreTags && c.tag !== undefined && ignoreTags.has(c.tag)) {
+        continue;
+      }
+      if (this.intersectsCircle(entry, x, z, r)) {
         return true;
       }
     }

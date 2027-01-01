@@ -2,15 +2,34 @@ import { DIALOGUE_GRAPHS, getDialogueGraphForNpc } from '../data/dialogues';
 import { getNpcDefById } from '../data/npcs';
 import { QUEST_MAP } from '../data/quests';
 import type { GameStateStore } from '../state/GameState';
-import type {
-  DialogueAction,
-  DialogueGraph,
-  DialogueNode,
-  DialogueViewState,
-  NpcId,
+import {
+  ALL_RECIPE_IDS,
+  type DialogueAction,
+  type DialogueGraph,
+  type DialogueNode,
+  type DialogueViewState,
+  type NpcId,
+  type QuestId,
+  type RecipeId,
 } from '../types';
 import { BEACON_POSITION } from '../world/TerrainHeight';
+import { shareDishWithNpc } from './LifestyleSystems';
 import type { QuestSystem } from './QuestSystem';
+
+const QUEST_COIN_REWARDS: Partial<Record<QuestId, number>> = {
+  q_tea: 40,
+  q_wharf: 50,
+  q_bell: 45,
+  q_painter: 55,
+  q_herbs: 50,
+  q_market: 60,
+  q_blossom: 50,
+  q_conquer: 150,
+  q_courier_letter: 120,
+  q_mieu_co: 70,
+  q_cho_noi: 85,
+  q_tho_co_cham: 95,
+};
 
 // ---------------------------------------------------------------------------
 // Safe whitelisted expression evaluator (ZERO eval() / Function())
@@ -48,7 +67,6 @@ function tokenize(expr: string): Token[] {
       i++;
       continue;
     }
-    // Two-character operators
     const two = expr.slice(i, i + 2);
     if (two === '==' || two === '!=' || two === '<=' || two === '>=' || two === '&&' || two === '||') {
       tokens.push({ type: 'op', value: two });
@@ -60,7 +78,6 @@ function tokenize(expr: string): Token[] {
       i++;
       continue;
     }
-    // String literals
     if (ch === "'" || ch === '"') {
       const quote = ch;
       i++;
@@ -79,7 +96,6 @@ function tokenize(expr: string): Token[] {
       tokens.push({ type: 'string', value: str });
       continue;
     }
-    // Number literals (including negative if preceded by start/op/lparen)
     const prev = tokens[tokens.length - 1];
     const allowNeg =
       ch === '-' &&
@@ -100,7 +116,6 @@ function tokenize(expr: string): Token[] {
       tokens.push({ type: 'number', value: num });
       continue;
     }
-    // Identifiers & boolean literals
     if (
       (ch >= 'a' && ch <= 'z') ||
       (ch >= 'A' && ch <= 'Z') ||
@@ -280,14 +295,12 @@ export function validateDialogueGraphs(
       continue;
     }
 
-    // Check missing static entry node
     if (typeof graph.entryNodeId === 'string' && !graph.nodes[graph.entryNodeId]) {
       errors.push(
         `[${graphKey}] entryNodeId '${graph.entryNodeId}' does not exist in nodes.`,
       );
     }
 
-    // Check node contents, dead ends, targets, and action quest IDs
     const referenced = new Set<string>();
     if (typeof graph.entryNodeId === 'string') {
       referenced.add(graph.entryNodeId);
@@ -338,7 +351,6 @@ export function validateDialogueGraphs(
       }
     }
 
-    // Reachability check for static entry nodes
     if (typeof graph.entryNodeId === 'string' && graph.nodes[graph.entryNodeId]) {
       const visited = new Set<string>();
       const queue: string[] = [graph.entryNodeId];
@@ -360,8 +372,6 @@ export function validateDialogueGraphs(
         }
       }
     } else {
-      // Dynamic entry function: check non-root nodes are referenced somewhere OR named as known entry branches
-      // (We flag obviously orphaned nodes that aren't referenced by any choice and don't match known patterns)
       void referenced;
     }
   }
@@ -414,7 +424,6 @@ export class DialogueRunner {
     this.currentNode = node;
     this.store.getEventBus().emit('audio:cue', { cue: 'npc_greet' });
 
-    // Notify quest system that player spoke with this NPC (e.g., Chú Ba oil step)
     this.questSystem.notifyNpcTalked(npcId);
 
     const view = this.buildViewState(graph, node, speakerFallbackName);
@@ -470,16 +479,31 @@ export class DialogueRunner {
     return this.currentView !== null;
   }
 
+  private findFirstOwnedDish(): RecipeId | null {
+    for (const rId of ALL_RECIPE_IDS) {
+      if (this.store.getDishCount(rId) > 0) return rId;
+    }
+    return null;
+  }
+
   private executeChoice(choice: DialogueNode['choices'][number]): DialogueViewState | null {
     const graph = this.currentGraph;
     if (!graph) return null;
 
+    let openedActivity = false;
     if (choice.onSelectAction) {
-      this.dispatchAction(choice.onSelectAction);
+      openedActivity = this.dispatchAction(choice.onSelectAction, graph.npcId);
     }
 
-    if (choice.nextNodeId === null) {
-      this.close();
+    if (openedActivity || choice.nextNodeId === null) {
+      if (!openedActivity) {
+        this.close();
+      } else {
+        this.currentGraph = null;
+        this.currentNode = null;
+        this.currentView = null;
+        this.currentFilteredChoices = [];
+      }
       return null;
     }
 
@@ -496,40 +520,69 @@ export class DialogueRunner {
     return view;
   }
 
-  private dispatchAction(action: DialogueAction): void {
+  private dispatchAction(action: DialogueAction, npcId: NpcId): boolean {
     switch (action.type) {
       case 'start_quest':
         this.store.startQuest(action.questId);
         this.questSystem.syncAllFromState();
-        break;
-      case 'complete_quest':
-        this.store.completeQuest(action.questId);
-        if (action.questId === 'q_conquer' || action.questId === 'q_wharf') {
-          this.store.releaseSkyLantern(
-            action.questId === 'q_conquer'
-              ? { ...BEACON_POSITION }
-              : { ...this.store.getSnapshot().playerPos },
-          );
+        return false;
+      case 'complete_quest': {
+        const didComplete = this.store.completeQuest(action.questId);
+        if (didComplete) {
+          const coins = QUEST_COIN_REWARDS[action.questId] ?? 0;
+          if (coins > 0) {
+            this.store.addCoins(coins, `quest_${action.questId}`);
+          }
+          if (action.questId === 'q_conquer' || action.questId === 'q_wharf') {
+            this.store.releaseSkyLantern(
+              action.questId === 'q_conquer'
+                ? { ...BEACON_POSITION }
+                : { ...this.store.getSnapshot().playerPos },
+            );
+          }
         }
         this.questSystem.syncAllFromState();
-        break;
+        return false;
+      }
       case 'set_var':
+        if (action.key === '__share_dish__') {
+          const dish = this.findFirstOwnedDish();
+          if (dish) {
+            const npcName = getNpcDefById(npcId).nameVi;
+            shareDishWithNpc(this.store, dish, npcName);
+          }
+          return false;
+        }
         this.store.setDialogueVar(action.key, action.value);
         if (action.key === 'chu_ba_gave_oil' && action.value === true) {
           this.questSystem.notifyNpcTalked('chu_ba');
+        } else if (action.key === 'courier_inn_stamped' && action.value === true) {
+          this.questSystem.notifyNpcTalked('ba_chu_tro');
+        } else if (action.key === 'courier_delivered' && action.value === true) {
+          this.questSystem.notifyNpcTalked('tram_truong');
         }
         this.questSystem.syncAllFromState();
-        break;
+        return false;
       case 'release_lantern': {
         const pos = this.store.getSnapshot().playerPos;
         this.store.releaseSkyLantern({ x: pos.x, y: pos.y + 1.8, z: pos.z });
-        break;
+        return false;
       }
       case 'rest_time':
         this.store.restToHour(action.targetHour);
-        break;
+        return false;
+      case 'open_activity':
+        this.store.openActivity(action.activity);
+        return true;
+      case 'give_coins':
+        this.store.addCoins(action.amount, `dialogue_${npcId}`);
+        return false;
+      case 'unlock_vehicle':
+        this.store.unlockVehicle(action.mode);
+        return false;
       case 'none':
-        break;
+      default:
+        return false;
     }
   }
 
