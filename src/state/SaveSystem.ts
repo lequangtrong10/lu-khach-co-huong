@@ -1,9 +1,11 @@
 import {
   ALL_FESTIVAL_KINDS,
   ALL_GEAR_IDS,
+  ALL_INGREDIENT_IDS,
   ALL_LANDMARK_IDS,
   ALL_MUSIC_STYLES,
   ALL_QUEST_IDS,
+  ALL_QUEST_MARKER_MODES,
   ALL_RECIPE_IDS,
   ALL_SEASON_IDS,
   ALL_TRADE_GOOD_IDS,
@@ -11,41 +13,55 @@ import {
   ALL_WEATHER_KINDS,
   type AudioSettings,
   type CameraViewMode,
+  type CollectibleKind,
   type FestivalKind,
   type GearId,
+  type IngredientId,
   type LandmarkId,
   type LanternWishEntry,
   type QuestId,
+  type QuestMarkerMode,
   type QuestObjective,
   type QuestProgress,
   type QuestStatus,
   type RecipeId,
+  type RegionZone,
   type RegionalMusicStyle,
+  type RumorEntry,
   type SaveData,
   type SaveDataV1,
   type SaveDataV2,
   type SaveDataV3,
+  type SaveDataV4,
   type SeasonId,
+  type SecretStoryEntry,
   type TradeGoodId,
   type Vec3,
   type VehicleMode,
   type WeatherKind,
 } from '../types';
-import { clampToPlayableWorld, getWalkableHeight } from '../world/TerrainHeight';
 import {
+  COLLECTIBLES,
+  clampToPlayableWorld,
+  getWalkableHeight,
+} from '../world/TerrainHeight';
+import {
+  COOKING_TRADE_INGREDIENTS,
   DEFAULT_AUDIO_SETTINGS,
   INITIAL_HOUR,
   INITIAL_PLAYER_SPAWN,
   INITIAL_PLAYER_YAW,
   STARTER_COINS,
+  STARTER_INGREDIENTS,
   STARTER_STAMINA,
+  STARTER_UNLOCKED_RECIPES,
   STARTER_UNLOCKED_VEHICLES,
   normalizeHour,
 } from './GameState';
 
 export const SAVE_STORAGE_KEY = 'lu_khach_co_huong_save';
 export const SAVE_BACKUP_KEY = 'lu_khach_co_huong_save_bak';
-export const CURRENT_SAVE_VERSION = 3;
+export const CURRENT_SAVE_VERSION = 4;
 
 export interface KeyValueStorage {
   getItem(key: string): string | null;
@@ -60,7 +76,7 @@ export interface SaveResult {
 
 export interface LoadResult {
   ok: boolean;
-  data: SaveDataV3 | null;
+  data: SaveDataV4 | null;
   source: 'primary' | 'backup' | 'import' | 'none';
   usedBackup: boolean;
   error?: string;
@@ -167,13 +183,71 @@ const MIGRATIONS: Record<number, MigrationFn> = {
       relicsFoundCount: nonNegativeInt(raw.relicsFoundCount, 0),
     };
   },
+
+  // v3 -> v4 (Expansion 3.5: Thổi Hồn)
+  3: (raw) => {
+    // Seed inventoryIngredients from starter pocket + already-collected items & cooking staples
+    let migratedIngredients: Record<string, unknown>;
+    if (isPlainRecord(raw.inventoryIngredients)) {
+      migratedIngredients = { ...raw.inventoryIngredients };
+    } else {
+      const seeded: Partial<Record<IngredientId, number>> = { ...STARTER_INGREDIENTS };
+      if (Array.isArray(raw.collectedIds)) {
+        for (const id of raw.collectedIds) {
+          if (typeof id !== 'string') continue;
+          const kind = COLLECTIBLE_KIND_BY_ID.get(id);
+          if (kind) {
+            seeded[kind] = (seeded[kind] ?? 0) + 1;
+          }
+        }
+      }
+      if (isPlainRecord(raw.inventoryGoods)) {
+        for (const staple of COOKING_TRADE_INGREDIENTS) {
+          const count = nonNegativeInt(raw.inventoryGoods[staple], 0);
+          if (count > 0) {
+            const ingId = staple as IngredientId;
+            seeded[ingId] = (seeded[ingId] ?? 0) + count;
+          }
+        }
+      }
+      migratedIngredients = seeded as Record<string, unknown>;
+    }
+
+    return {
+      ...raw,
+      version: 4,
+      npcAffinity: isPlainRecord(raw.npcAffinity) ? raw.npcAffinity : {},
+      unlockedSecretStories: Array.isArray(raw.unlockedSecretStories)
+        ? raw.unlockedSecretStories
+        : [],
+      rumors: Array.isArray(raw.rumors) ? raw.rumors : [],
+      unlockedRecipes: Array.isArray(raw.unlockedRecipes)
+        ? raw.unlockedRecipes
+        : [...STARTER_UNLOCKED_RECIPES],
+      inventoryIngredients: migratedIngredients,
+      questMarkerMode: sanitizeQuestMarkerMode(raw.questMarkerMode),
+      fishCaughtCount: nonNegativeInt(raw.fishCaughtCount, 0),
+      petsGivenCount: nonNegativeInt(raw.petsGivenCount, 0),
+      remediesGivenCount: nonNegativeInt(raw.remediesGivenCount, 0),
+      roadEventsCompletedCount: nonNegativeInt(raw.roadEventsCompletedCount, 0),
+      rareItemsBought: Array.isArray(raw.rareItemsBought) ? raw.rareItemsBought : [],
+      sketchedIds: Array.isArray(raw.sketchedIds) ? raw.sketchedIds : [],
+    };
+  },
 };
+
+const COLLECTIBLE_KIND_BY_ID = new Map<string, CollectibleKind>(
+  COLLECTIBLES.map((c) => [c.id, c.kind]),
+);
 
 const VALID_LANDMARKS = new Set<string>(ALL_LANDMARK_IDS);
 const VALID_VEHICLES = new Set<string>(ALL_VEHICLE_MODES);
 const VALID_GEAR = new Set<string>(ALL_GEAR_IDS);
 const VALID_TRADE_GOODS = new Set<string>(ALL_TRADE_GOOD_IDS);
 const VALID_RECIPES = new Set<string>(ALL_RECIPE_IDS);
+const VALID_INGREDIENTS = new Set<string>(ALL_INGREDIENT_IDS);
+const VALID_QUEST_MARKER_MODES = new Set<string>(ALL_QUEST_MARKER_MODES);
+const VALID_REGIONS = new Set<RegionZone>(['north', 'central', 'south', 'mountain']);
 const VALID_SEASONS = new Set<string>(ALL_SEASON_IDS);
 const VALID_WEATHERS = new Set<string>(ALL_WEATHER_KINDS);
 const VALID_FESTIVALS = new Set<string>(ALL_FESTIVAL_KINDS);
@@ -237,6 +311,118 @@ function sanitizeMusicStyle(val: unknown): RegionalMusicStyle {
     : 'auto';
 }
 
+function sanitizeQuestMarkerMode(val: unknown): QuestMarkerMode {
+  return typeof val === 'string' && VALID_QUEST_MARKER_MODES.has(val)
+    ? (val as QuestMarkerMode)
+    : 'tracked_only';
+}
+
+function isBase64DataUrl(val: string): boolean {
+  const trimmed = val.trimStart().toLowerCase();
+  return (
+    trimmed.startsWith('data:image/') ||
+    /^data:[a-z0-9.+-]+\/[a-z0-9.+-]+;base64,/.test(trimmed)
+  );
+}
+
+function sanitizeNpcAffinity(val: unknown): Record<string, number> {
+  if (!isPlainRecord(val)) return {};
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(val)) {
+    if (!k || k.length > 64 || isBase64DataUrl(k)) continue;
+    if (typeof v === 'number' && Number.isFinite(v)) {
+      const clamped = Math.max(0, Math.min(100, Math.round(v)));
+      if (clamped > 0) {
+        out[k] = clamped;
+      }
+    }
+  }
+  return out;
+}
+
+function sanitizeSecretStories(val: unknown): SecretStoryEntry[] {
+  if (!Array.isArray(val)) return [];
+  const out: SecretStoryEntry[] = [];
+  const seen = new Set<string>();
+  for (const item of val) {
+    if (!isPlainRecord(item)) continue;
+    if (
+      typeof item.id !== 'string' ||
+      !item.id ||
+      seen.has(item.id) ||
+      typeof item.npcId !== 'string' ||
+      typeof item.npcNameVi !== 'string' ||
+      typeof item.titleVi !== 'string' ||
+      typeof item.textVi !== 'string'
+    ) {
+      continue;
+    }
+    if (isBase64DataUrl(item.textVi) || isBase64DataUrl(item.titleVi)) continue;
+    seen.add(item.id);
+    out.push({
+      id: item.id.slice(0, 80),
+      npcId: item.npcId.slice(0, 64),
+      npcNameVi: item.npcNameVi.slice(0, 80),
+      titleVi: item.titleVi.slice(0, 120),
+      textVi: item.textVi.slice(0, 1200),
+      unlockedAt: finiteNumber(item.unlockedAt, Date.now()),
+    });
+  }
+  return out;
+}
+
+function sanitizeRumors(val: unknown): RumorEntry[] {
+  if (!Array.isArray(val)) return [];
+  const out: RumorEntry[] = [];
+  const seen = new Set<string>();
+  for (const item of val) {
+    if (!isPlainRecord(item)) continue;
+    if (
+      typeof item.id !== 'string' ||
+      !item.id ||
+      seen.has(item.id) ||
+      typeof item.sourceNpcName !== 'string' ||
+      typeof item.textVi !== 'string'
+    ) {
+      continue;
+    }
+    if (isBase64DataUrl(item.textVi)) continue;
+    const region: RegionZone =
+      typeof item.region === 'string' && VALID_REGIONS.has(item.region as RegionZone)
+        ? (item.region as RegionZone)
+        : 'north';
+    seen.add(item.id);
+    out.push({
+      id: item.id.slice(0, 80),
+      sourceNpcName: item.sourceNpcName.slice(0, 80),
+      region,
+      textVi: item.textVi.slice(0, 400),
+      createdAt: finiteNumber(item.createdAt, Date.now()),
+    });
+  }
+  return out.slice(-50);
+}
+
+function sanitizeUnlockedRecipes(val: unknown): RecipeId[] {
+  const list = sanitizeStringArray(val).filter((id): id is RecipeId =>
+    VALID_RECIPES.has(id),
+  );
+  return list.length > 0 ? list : [...STARTER_UNLOCKED_RECIPES];
+}
+
+function sanitizeSketchedIds(val: unknown): string[] {
+  if (!Array.isArray(val)) return [];
+  const seen = new Set<string>();
+  for (const item of val) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    // Never allow base64 image dataURLs or oversized blobs into localStorage SaveData
+    if (!trimmed || trimmed.length > 128 || isBase64DataUrl(trimmed)) continue;
+    seen.add(trimmed);
+  }
+  return Array.from(seen);
+}
+
 function sanitizeVec3(val: unknown, fallback: Vec3): Vec3 {
   if (!isPlainRecord(val)) return { ...fallback };
   const x = val.x;
@@ -260,7 +446,7 @@ function sanitizeStringArray(val: unknown): string[] {
   if (!Array.isArray(val)) return [];
   const seen = new Set<string>();
   for (const item of val) {
-    if (typeof item === 'string' && item.length > 0) {
+    if (typeof item === 'string' && item.length > 0 && !isBase64DataUrl(item)) {
       seen.add(item);
     }
   }
@@ -390,11 +576,11 @@ function sanitizeDialogueVars(
   if (!isPlainRecord(val)) return {};
   const out: Record<string, string | number | boolean> = {};
   for (const [k, v] of Object.entries(val)) {
-    if (
-      typeof v === 'string' ||
-      typeof v === 'boolean' ||
-      (typeof v === 'number' && Number.isFinite(v))
-    ) {
+    if (typeof v === 'string') {
+      if (!isBase64DataUrl(v)) {
+        out[k] = v;
+      }
+    } else if (typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))) {
       out[k] = v;
     }
   }
@@ -403,7 +589,7 @@ function sanitizeDialogueVars(
 
 export interface ValidationOutcome {
   ok: boolean;
-  data: SaveDataV3 | null;
+  data: SaveDataV4 | null;
   error?: string;
   futureVersion?: number;
 }
@@ -453,8 +639,8 @@ export function validateAndMigrateSave(raw: unknown): ValidationOutcome {
     ? requestedVehicle
     : 'foot';
 
-  const data: SaveDataV3 = {
-    version: 3,
+  const data: SaveDataV4 = {
+    version: 4,
     savedAt:
       typeof current.savedAt === 'string' && current.savedAt.length > 0
         ? current.savedAt
@@ -516,6 +702,22 @@ export function validateAndMigrateSave(raw: unknown): ValidationOutcome {
     tradesCompletedCount: nonNegativeInt(current.tradesCompletedCount, 0),
     dishesSharedCount: nonNegativeInt(current.dishesSharedCount, 0),
     relicsFoundCount: nonNegativeInt(current.relicsFoundCount, 0),
+    // Expansion 3.5: Thổi Hồn
+    npcAffinity: sanitizeNpcAffinity(current.npcAffinity),
+    unlockedSecretStories: sanitizeSecretStories(current.unlockedSecretStories),
+    rumors: sanitizeRumors(current.rumors),
+    unlockedRecipes: sanitizeUnlockedRecipes(current.unlockedRecipes),
+    inventoryIngredients: sanitizeCountRecord<IngredientId>(
+      current.inventoryIngredients,
+      VALID_INGREDIENTS,
+    ),
+    questMarkerMode: sanitizeQuestMarkerMode(current.questMarkerMode),
+    fishCaughtCount: nonNegativeInt(current.fishCaughtCount, 0),
+    petsGivenCount: nonNegativeInt(current.petsGivenCount, 0),
+    remediesGivenCount: nonNegativeInt(current.remediesGivenCount, 0),
+    roadEventsCompletedCount: nonNegativeInt(current.roadEventsCompletedCount, 0),
+    rareItemsBought: sanitizeStringArray(current.rareItemsBought),
+    sketchedIds: sanitizeSketchedIds(current.sketchedIds),
   };
 
   return { ok: true, data };
@@ -595,7 +797,7 @@ export class SaveSystem {
     this.backupKey = backupKey;
   }
 
-  save(data: SaveDataV1 | SaveDataV2 | SaveDataV3): SaveResult {
+  save(data: SaveDataV1 | SaveDataV2 | SaveDataV3 | SaveDataV4): SaveResult {
     const validated = validateAndMigrateSave(data);
     if (!validated.ok || !validated.data) {
       return { ok: false, error: validated.error ?? 'Dữ liệu lưu không hợp lệ.' };

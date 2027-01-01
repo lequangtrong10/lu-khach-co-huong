@@ -2,6 +2,7 @@ import type * as THREE from 'three';
 import type { GameStateStore } from '../state/GameState';
 import type {
   ActivityModalKind,
+  BauCuaFace,
   CaDaoEntry,
   CalendarWeatherState,
   FortuneSlip,
@@ -12,6 +13,7 @@ import type {
   NpcRuntimeSnapshot,
   QuestDef,
   QuestGuideMarker,
+  QuestMarkerMode,
   RecipeId,
   RegionalMusicStyle,
   TimeOfDayState,
@@ -22,7 +24,9 @@ import type {
 import {
   ActivityModal,
   type ActivityModalData,
+  type BauCuaResult,
   type DiceRollResult,
+  type RareMarketItem,
   type SwingGameResult,
 } from './ActivityModal';
 import { DialogueModal } from './DialogueModal';
@@ -32,7 +36,14 @@ import { PauseSettingsModal } from './PauseSettingsModal';
 import { WorldMapModal } from './WorldMapModal';
 import './styles.css';
 
-export type { QuestTrackerInfo, ActivityModalData, DiceRollResult, SwingGameResult };
+export type {
+  QuestTrackerInfo,
+  ActivityModalData,
+  BauCuaResult,
+  DiceRollResult,
+  RareMarketItem,
+  SwingGameResult,
+};
 
 export interface UICallbacks {
   onStartNew: () => void;
@@ -47,21 +58,26 @@ export interface UICallbacks {
   onCapturePhoto: () => void;
   onTogglePause: () => void;
   onToggleCameraMode?: () => void;
-  // Expansion 3.0 optional callbacks
+  // Expansion 3.0 & 3.5 optional callbacks
   onSelectVehicle?: (mode: VehicleMode) => void;
   onBuyGood?: (id: TradeGoodId) => void;
   onSellGood?: (id: TradeGoodId) => void;
+  onBuyRareItem?: (id: string, price: number) => void;
   onBuyGear?: (id: GearId) => void;
   onBuyVehicle?: (mode: VehicleMode) => void;
-  onCookRecipe?: (id: RecipeId) => void;
+  onCookRecipe?: (id: RecipeId, fireQuality?: number) => void;
   onEatDish?: (id: RecipeId) => void;
   onDrawFortune?: () => FortuneSlip | null;
-  onPlayDice?: (bet: number) => DiceRollResult;
+  onPlayDice?: (bet: number, pickedFace?: BauCuaFace) => DiceRollResult;
+  onPlayBauCua?: (bets: Partial<Record<BauCuaFace, number>>) => BauCuaResult;
   onFinishSwing?: (meterPos: number) => SwingGameResult;
   onLaunchLanternWish?: (text: string) => void;
   onCloseActivity?: () => void;
   onSetWeatherMood?: (partial: Partial<CalendarWeatherState>) => void;
   onSetMusicStyle?: (style: RegionalMusicStyle) => void;
+  onSetQuestMarkerMode?: (mode: QuestMarkerMode) => void;
+  onResolveRoadEvent?: (eventId: string, choiceId: string) => void;
+  onToggleHudHidden?: () => void;
 }
 
 const FOCUSABLE_SELECTOR =
@@ -108,6 +124,20 @@ export class UIManager {
       onOpenPause: () => this.callbacks.onTogglePause(),
       onToggleCameraMode: () => this.callbacks.onToggleCameraMode?.(),
       onSelectVehicle: (mode) => this.callbacks.onSelectVehicle?.(mode),
+      onResolveRoadEvent: (eventId, choiceId) => {
+        if (this.callbacks.onResolveRoadEvent) {
+          this.callbacks.onResolveRoadEvent(eventId, choiceId);
+        } else {
+          this.store.resolveRoadEvent(choiceId);
+        }
+      },
+      onToggleHudHidden: () => {
+        if (this.callbacks.onToggleHudHidden) {
+          this.callbacks.onToggleHudHidden();
+        } else {
+          this.store.toggleHudHidden();
+        }
+      },
     });
 
     this.dialogueModal = new DialogueModal({
@@ -139,6 +169,13 @@ export class UIManager {
       onImportSave: (rawJson) => this.callbacks.onImportSave(rawJson),
       onResetGame: () => this.callbacks.onResetGame(),
       onSetWeatherMood: (partial) => this.callbacks.onSetWeatherMood?.(partial),
+      onSetQuestMarkerMode: (mode) => {
+        if (this.callbacks.onSetQuestMarkerMode) {
+          this.callbacks.onSetQuestMarkerMode(mode);
+        } else {
+          this.store.setQuestMarkerMode(mode);
+        }
+      },
     });
 
     this.activityModal = new ActivityModal({
@@ -151,13 +188,21 @@ export class UIManager {
       },
       onBuyGood: (id) => this.callbacks.onBuyGood?.(id),
       onSellGood: (id) => this.callbacks.onSellGood?.(id),
+      onBuyRareItem: (id, price) => {
+        if (this.callbacks.onBuyRareItem) {
+          this.callbacks.onBuyRareItem(id, price);
+        } else if (this.store.spendCoins(price, `rare_${id}`)) {
+          this.store.buyRareItem(id);
+        }
+      },
       onBuyGear: (id) => this.callbacks.onBuyGear?.(id),
       onBuyVehicle: (mode) => this.callbacks.onBuyVehicle?.(mode),
-      onCookRecipe: (id) => this.callbacks.onCookRecipe?.(id),
+      onCookRecipe: (id, fireQuality) => this.callbacks.onCookRecipe?.(id, fireQuality),
       onEatDish: (id) => this.callbacks.onEatDish?.(id),
       onDrawFortune: () => this.callbacks.onDrawFortune?.() ?? null,
-      onPlayDice: (bet) =>
-        this.callbacks.onPlayDice?.(bet) ?? {
+      onPlayBauCua: this.callbacks.onPlayBauCua,
+      onPlayDice: (bet, pickedFace) =>
+        this.callbacks.onPlayDice?.(bet, pickedFace) ?? {
           dice: [3, 4, 5],
           total: 12,
           win: true,
@@ -206,13 +251,37 @@ export class UIManager {
         }
       }),
       bus.on('dialogue:open', (view) => {
-        this.dialogueModal.open(view);
+        this.dialogueModal.open(view, this.store.getNpcAffinity(view.npcId));
       }),
       bus.on('dialogue:update', (view) => {
-        this.dialogueModal.update(view);
+        this.dialogueModal.update(view, this.store.getNpcAffinity(view.npcId));
       }),
       bus.on('dialogue:close', () => {
         this.dialogueModal.close();
+      }),
+      bus.on('npc:affinity_changed', ({ npcId, score }) => {
+        const snap = this.store.getSnapshot();
+        if (snap.activeDialogue?.npcId === npcId) {
+          this.dialogueModal.setAffinity(score);
+        }
+      }),
+      bus.on('hud:visibility_changed', () => {
+        this.hud.syncState(this.store.getSnapshot());
+      }),
+      bus.on('fishing:state_changed', () => {
+        this.hud.syncState(this.store.getSnapshot());
+      }),
+      bus.on('road_event:shown', () => {
+        this.hud.syncState(this.store.getSnapshot());
+      }),
+      bus.on('road_event:cleared', () => {
+        this.hud.syncState(this.store.getSnapshot());
+      }),
+      bus.on('sketch:captured', () => {
+        this.journalModal.invalidateSketchCache();
+        if (this.journalModal.isOpen()) {
+          this.journalModal.updateSnapshot(this.store.getSnapshot());
+        }
       }),
       bus.on('toast:show', (toast) => {
         this.hud.showToast(toast);
@@ -390,12 +459,38 @@ export class UIManager {
         } else {
           this.store.closeActivity();
         }
+      } else if (this.activeModal === 'journal' && this.journalModal.hasLightboxOpen()) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        this.journalModal.closeLightbox();
       } else if (this.activeModal === 'map' || this.activeModal === 'journal' || this.activeModal === 'photo') {
         e.preventDefault();
         e.stopImmediatePropagation();
         this.store.setActiveModal('none');
       }
       // Note: pause toggle on Esc when none/pause is owned by main.ts / onTogglePause
+      return;
+    }
+
+    // Toggle Hide HUD on [H] during free exploration
+    if (
+      (e.key === 'h' || e.key === 'H') &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey &&
+      this.activeModal === 'none'
+    ) {
+      const target = e.target as HTMLElement | null;
+      const isEditable =
+        target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
+      if (!isEditable) {
+        e.preventDefault();
+        if (this.callbacks.onToggleHudHidden) {
+          this.callbacks.onToggleHudHidden();
+        } else {
+          this.store.toggleHudHidden();
+        }
+      }
       return;
     }
 

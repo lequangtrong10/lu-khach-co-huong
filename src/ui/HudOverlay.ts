@@ -5,11 +5,14 @@ import {
   type CalendarWeatherState,
   type CameraViewMode,
   type FestivalKind,
+  type FishingState,
   type GameStateSnapshot,
   type LandmarkId,
   type NpcBubbleEvent,
   type NpcRuntimeSnapshot,
   type QuestGuideMarker,
+  type QuestMarkerMode,
+  type RoadEventState,
   type SeasonId,
   type TimeOfDayPhase,
   type TimeOfDayState,
@@ -77,6 +80,8 @@ export interface HudOverlayCallbacks {
   onOpenPause: () => void;
   onToggleCameraMode?: () => void;
   onSelectVehicle?: (mode: VehicleMode) => void;
+  onResolveRoadEvent?: (eventId: string, choiceId: string) => void;
+  onToggleHudHidden?: () => void;
 }
 
 interface CompassTickEntry {
@@ -214,8 +219,24 @@ export class HudOverlay {
   // Vehicle switcher strip
   private readonly vehicleButtons = new Map<VehicleMode, HTMLButtonElement>();
 
-  // Sitting calm pill
+  // Sitting calm corner overlay
   private readonly sittingPillEl: HTMLElement;
+  private readonly sittingClockEl: HTMLElement;
+
+  // Hide-HUD subtle restore badge
+  private readonly hudHiddenBadgeEl: HTMLButtonElement;
+
+  // Diegetic Fishing Bobber Ring / Bite Pulse
+  private readonly fishingHudEl: HTMLElement;
+  private readonly fishingLabelEl: HTMLElement;
+  private lastFishingState: FishingState = 'idle';
+
+  // Non-blocking Road Event Banner
+  private readonly roadEventEl: HTMLElement;
+  private readonly roadEventTitleEl: HTMLElement;
+  private readonly roadEventTextEl: HTMLElement;
+  private readonly roadEventChoicesEl: HTMLElement;
+  private lastRoadEventId: string | null = null;
 
   // Quest tracker
   private readonly questTrackerBtn: HTMLButtonElement;
@@ -253,6 +274,8 @@ export class HudOverlay {
   private started = false;
   private hasSave = false;
   private activeModalOpen = false;
+  private hudHidden = false;
+  private questMarkerMode: QuestMarkerMode = 'tracked_only';
   private hasInteractable = false;
   private cameraMode: CameraViewMode = 'third_person';
   private activeQuestLandmarkId: LandmarkId | null = null;
@@ -539,14 +562,67 @@ export class HudOverlay {
     textCol.append(this.interactLabelEl, this.interactSubEl);
     this.interactPromptEl.append(keyBadge, textCol);
 
-    // Calm Sitting Pill (replaces repeat [E] prompt while seated)
+    // Cozy "Dừng chân" Corner Strip (replaces repeat [E] seat prompt while sitting!)
     this.sittingPillEl = document.createElement('div');
     this.sittingPillEl.id = 'sitting-pill';
-    this.sittingPillEl.className = 'lk-sitting-pill lk-hidden';
+    this.sittingPillEl.className = 'lk-sitting-strip lk-hidden';
+
+    const sitHead = document.createElement('div');
+    sitHead.className = 'lk-sitting-head';
+    const sitTitle = document.createElement('strong');
+    sitTitle.textContent = 'Dừng chân';
+    this.sittingClockEl = document.createElement('span');
+    this.sittingClockEl.className = 'lk-sitting-clock';
+    this.sittingClockEl.textContent = '09:00 · Sáng';
+    sitHead.append(sitTitle, this.sittingClockEl);
+
+    const sitNote = document.createElement('div');
+    sitNote.className = 'lk-sitting-note';
+    sitNote.textContent = 'Thể lực hồi phục êm ái · ';
     const sitKey = document.createElement('span');
     sitKey.className = 'lk-keycap';
     sitKey.textContent = 'WASD';
-    this.sittingPillEl.append(sitKey, document.createTextNode(' để đứng dậy'));
+    sitNote.append(sitKey, document.createTextNode(' để đứng dậy'));
+
+    this.sittingPillEl.append(sitHead, sitNote);
+
+    // Diegetic Fishing Bobber Ring / Bite Pulse (zero fullscreen modal!)
+    this.fishingHudEl = document.createElement('div');
+    this.fishingHudEl.id = 'fishing-hud';
+    this.fishingHudEl.className = 'lk-fishing-hud lk-hidden';
+    const fishRing = document.createElement('div');
+    fishRing.className = 'lk-fishing-ring';
+    const fishDot = document.createElement('div');
+    fishDot.className = 'lk-fishing-dot';
+    fishRing.appendChild(fishDot);
+    this.fishingLabelEl = document.createElement('div');
+    this.fishingLabelEl.className = 'lk-fishing-label';
+    this.fishingHudEl.append(fishRing, this.fishingLabelEl);
+
+    // Non-blocking Bottom-Side Road Event Banner
+    this.roadEventEl = document.createElement('div');
+    this.roadEventEl.id = 'road-event-banner';
+    this.roadEventEl.className = 'lk-road-event lk-hidden';
+    this.roadEventEl.setAttribute('role', 'region');
+    this.roadEventEl.setAttribute('aria-label', 'Sự kiện đường thiên lý');
+    this.roadEventTitleEl = document.createElement('div');
+    this.roadEventTitleEl.className = 'lk-road-event-title';
+    this.roadEventTextEl = document.createElement('div');
+    this.roadEventTextEl.className = 'lk-road-event-text';
+    this.roadEventChoicesEl = document.createElement('div');
+    this.roadEventChoicesEl.className = 'lk-road-event-choices';
+    this.roadEventEl.append(this.roadEventTitleEl, this.roadEventTextEl, this.roadEventChoicesEl);
+
+    // Whisper-subtle restore badge when HUD is hidden via [H]
+    this.hudHiddenBadgeEl = document.createElement('button');
+    this.hudHiddenBadgeEl.id = 'hud-hidden-badge';
+    this.hudHiddenBadgeEl.type = 'button';
+    this.hudHiddenBadgeEl.className = 'lk-hud-hidden-badge lk-hidden';
+    this.hudHiddenBadgeEl.title = 'Nhấn H để hiện lại giao diện';
+    this.hudHiddenBadgeEl.textContent = 'H · Hiện HUD';
+    this.hudHiddenBadgeEl.addEventListener('click', () => {
+      this.callbacks.onToggleHudHidden?.();
+    });
 
     // Bottom-Center-Above-Hints Vehicle Switcher Strip
     const vehicleStrip = document.createElement('div');
@@ -603,8 +679,10 @@ export class HudOverlay {
       topLeft,
       topCenter,
       topRight,
+      this.fishingHudEl,
       this.interactPromptEl,
       this.sittingPillEl,
+      this.roadEventEl,
       vehicleStrip,
       hints,
     );
@@ -698,6 +776,7 @@ export class HudOverlay {
       this.questGuidesLayer,
       this.bubblesLayer,
       this.hudChrome,
+      this.hudHiddenBadgeEl,
       this.toastStackEl,
       this.photoOverlay,
       this.photoFlash,
@@ -717,10 +796,20 @@ export class HudOverlay {
       this.questTrackerBtn.classList.add('lk-hidden');
       return;
     }
+    // Pass 3 P2 fix: Keep Chinh Phục Thiên Lý tracker badge consistent with "(X/24)" subtitle
+    let displayCurrent = tracker.current;
+    let displayTarget = tracker.target;
+    if (tracker.target === 25) {
+      const m = /\((\d+)\/(\d+)\)/.exec(tracker.subtitle);
+      if (m) {
+        displayCurrent = Number(m[1]);
+        displayTarget = Number(m[2]);
+      }
+    }
     this.qtTitleEl.textContent = tracker.title;
     this.qtSubEl.textContent = tracker.subtitle;
-    this.qtCountEl.textContent = `${tracker.current}/${tracker.target}`;
-    const pct = tracker.target > 0 ? Math.min(100, (tracker.current / tracker.target) * 100) : 0;
+    this.qtCountEl.textContent = `${displayCurrent}/${displayTarget}`;
+    const pct = displayTarget > 0 ? Math.min(100, (displayCurrent / displayTarget) * 100) : 0;
     this.qtFillEl.style.width = `${pct}%`;
     this.questTrackerBtn.classList.toggle('lk-hidden', !this.started);
   }
@@ -742,21 +831,90 @@ export class HudOverlay {
   }
 
   private syncReticleVisibility(): void {
-    const show = this.started && !this.activeModalOpen && this.cameraMode === 'first_person';
+    const show =
+      this.started &&
+      !this.activeModalOpen &&
+      !this.hudHidden &&
+      this.cameraMode === 'first_person';
     this.fpReticleEl.classList.toggle('lk-hidden', !show);
     this.fpReticleEl.classList.toggle('is-active', show && this.hasInteractable);
+  }
+
+  private syncFishingHud(state: FishingState, show: boolean): void {
+    if (!show || state === 'idle') {
+      this.fishingHudEl.classList.add('lk-hidden');
+      this.lastFishingState = state;
+      return;
+    }
+    this.fishingHudEl.classList.remove('lk-hidden');
+    if (this.lastFishingState !== state) {
+      this.lastFishingState = state;
+      this.fishingHudEl.className = `lk-fishing-hud is-${state}`;
+      switch (state) {
+        case 'casting':
+          this.fishingLabelEl.textContent = 'Đang quăng cần...';
+          break;
+        case 'waiting':
+          this.fishingLabelEl.textContent = 'Chờ cá cắn câu... [F] Thu cần';
+          break;
+        case 'bite':
+          this.fishingLabelEl.textContent = '[F] Kéo cần!';
+          break;
+        case 'caught':
+          this.fishingLabelEl.textContent = 'Câu được cá tươi!';
+          break;
+        case 'missed':
+          this.fishingLabelEl.textContent = 'Cá tuột mất rồi...';
+          break;
+      }
+    }
+  }
+
+  private syncRoadEventBanner(event: RoadEventState | null, show: boolean): void {
+    if (!show || !event) {
+      this.roadEventEl.classList.add('lk-hidden');
+      this.lastRoadEventId = null;
+      return;
+    }
+    this.roadEventEl.classList.remove('lk-hidden');
+    if (this.lastRoadEventId === event.id) return;
+    this.lastRoadEventId = event.id;
+
+    this.roadEventTitleEl.textContent = event.speakerNameVi
+      ? `${event.titleVi} · ${event.speakerNameVi}`
+      : event.titleVi;
+    this.roadEventTextEl.textContent = event.textVi;
+    this.roadEventChoicesEl.innerHTML = '';
+
+    for (const ch of event.choices.slice(0, 2)) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'lk-btn lk-btn-primary lk-btn-compact';
+      btn.textContent = ch.labelVi;
+      btn.addEventListener('click', () => {
+        this.callbacks.onResolveRoadEvent?.(event.id, ch.id);
+      });
+      this.roadEventChoicesEl.appendChild(btn);
+    }
   }
 
   syncState(snapshot: GameStateSnapshot): void {
     this.started = snapshot.started;
     this.activeModalOpen = snapshot.activeModal !== 'none';
+    this.hudHidden = Boolean(snapshot.hudHidden);
+    this.questMarkerMode = snapshot.questMarkerMode ?? 'tracked_only';
     this.discoveredSet = new Set(snapshot.discoveredLandmarks);
 
     this.titleOverlay.classList.toggle('lk-hidden', snapshot.started);
     this.hudChrome.classList.toggle('lk-hidden', !snapshot.started);
+    this.root.classList.toggle('lk-hud-hidden', snapshot.started && this.hudHidden);
     this.root.classList.toggle('lk-photo-mode', snapshot.activeModal === 'photo');
     this.root.classList.toggle('lk-modal-open', this.activeModalOpen);
     this.photoOverlay.classList.toggle('lk-hidden', snapshot.activeModal !== 'photo');
+    this.hudHiddenBadgeEl.classList.toggle(
+      'lk-hidden',
+      !(snapshot.started && this.hudHidden && snapshot.activeModal === 'none'),
+    );
 
     this.questTrackerBtn.classList.toggle(
       'lk-hidden',
@@ -787,6 +945,13 @@ export class HudOverlay {
     const staminaPct = Math.max(0, Math.min(100, snapshot.stamina));
     this.staminaFillEl.style.width = `${staminaPct.toFixed(0)}%`;
     this.staminaFillEl.classList.toggle('is-low', staminaPct < 25);
+    this.staminaFillEl.classList.toggle('is-buffed', snapshot.staminaBuff !== null);
+    this.staminaFillEl.parentElement?.setAttribute(
+      'title',
+      snapshot.staminaBuff
+        ? `Thể lực · ${snapshot.staminaBuff.labelVi} (${Math.ceil(snapshot.staminaBuff.remainingSec)}s)`
+        : 'Thể lực',
+    );
 
     // Vehicle switcher strip sync
     for (const mode of ALL_VEHICLE_MODES) {
@@ -801,9 +966,13 @@ export class HudOverlay {
     }
 
     // Interaction prompt (hide repeat [E] seat prompt when sitting!)
-    const inExploration = snapshot.started && snapshot.activeModal === 'none';
+    const inExploration = snapshot.started && snapshot.activeModal === 'none' && !this.hudHidden;
     const showSittingPill = inExploration && snapshot.isSitting;
     this.sittingPillEl.classList.toggle('lk-hidden', !showSittingPill);
+
+    // Diegetic fishing HUD & non-blocking road event banner
+    this.syncFishingHud(snapshot.fishingState ?? 'idle', inExploration);
+    this.syncRoadEventBanner(snapshot.activeRoadEvent ?? null, inExploration);
 
     const target = inExploration && !snapshot.isSitting ? snapshot.nearestInteractable : null;
     this.hasInteractable = target !== null;
@@ -819,8 +988,8 @@ export class HudOverlay {
     // Camera mode pill & reticle
     this.setCameraMode(snapshot.cameraMode);
 
-    // Hide guides immediately when title/modal/photo is open
-    if (!this.started || this.activeModalOpen) {
+    // Hide guides immediately when title/modal/photo/hudHidden/off is active
+    if (!this.started || this.activeModalOpen || this.hudHidden || this.questMarkerMode === 'off') {
       this.hideAllQuestGuides();
     }
 
@@ -849,6 +1018,7 @@ export class HudOverlay {
       this.lastClockLabel = period.label;
       this.clockPhaseEl.textContent = period.label;
     }
+    this.sittingClockEl.textContent = `${formatted} · ${period.label}`;
     if (period.iconKey !== this.lastIconKey) {
       this.lastIconKey = period.iconKey;
       this.clockIconEl.innerHTML = PHASE_ICON_SVG[period.iconKey];
@@ -947,13 +1117,13 @@ export class HudOverlay {
     this.updateCompass(heading, playerPos);
     this.updateMiniMap(playerPos, playerYaw, heading, npcs, guideMarkers);
 
-    if (showBubbles && !this.activeModalOpen && guideMarkers.length > 0) {
+    if (showBubbles && !this.activeModalOpen && !this.hudHidden && this.questMarkerMode !== 'off' && guideMarkers.length > 0) {
       this.updateQuestGuides(camera, playerPos, guideMarkers);
     } else {
       this.hideAllQuestGuides();
     }
 
-    if (showBubbles && bubbles.length > 0) {
+    if (showBubbles && !this.hudHidden && bubbles.length > 0) {
       this.updateSpeechBubbles(camera, bubbles);
     } else {
       for (const entry of this.bubblePool.values()) {
@@ -995,12 +1165,18 @@ export class HudOverlay {
 
     const safeMinX = 76;
     const safeMaxX = viewW - 76;
-    const safeMinY = 74;
-    const safeMaxY = viewH - 96;
+    // Pass 3 P2 fix: Keep projected guide pins clear of top-center #hud-lunar-chip
+    const safeMinY = 104;
+    const safeMaxY = viewH - 118;
 
     for (let i = 0; i < closestCandidates.length; i++) {
       const { marker, dist } = closestCandidates[i];
       if (dist > ON_SCREEN_GUIDE_MAX_DIST) continue;
+      // Diegetic arrival: hide proximity guide arrows inside 25m when in tracked_only mode
+      if (this.questMarkerMode === 'tracked_only' && dist < 25) {
+        if (i === 0) closestWasOnScreen = true;
+        continue;
+      }
 
       this.projVec.set(marker.position.x, marker.position.y + 1.8, marker.position.z);
       this.projVec.project(camera);
@@ -1093,7 +1269,7 @@ export class HudOverlay {
 
       let dirArrow = '▲';
       let ex = viewW * 0.5;
-      let ey = 72;
+      let ey = 104;
       let sideClass = 'is-top';
 
       if (bearing < -0.35) {
@@ -1231,8 +1407,8 @@ export class HudOverlay {
       }
     }
 
-    // Draw pulsing bright gold Quest Objective dots + directional edge chevron for nearest off-radius objective
-    if (guideMarkers.length > 0) {
+    // Draw pulsing bright gold Quest Objective dots + directional edge chevron (respects questMarkerMode)
+    if (this.questMarkerMode !== 'off' && guideMarkers.length > 0) {
       let nearestMarker: QuestGuideMarker | null = null;
       let nearestDist = Infinity;
       for (const marker of guideMarkers) {
@@ -1413,9 +1589,9 @@ export class HudOverlay {
       const w = Math.max(120, (entry.el.offsetWidth || 200) * scale);
       const h = Math.max(44, (entry.el.offsetHeight || 56) * scale);
 
-      // Clamp cleanly inside viewport safe area (avoid compass at top & prompt at bottom)
+      // Clamp cleanly inside viewport safe area (avoid compass/lunar chip at top & hints at bottom)
       sx = Math.max(w * 0.5 + 14, Math.min(viewW - w * 0.5 - 14, sx));
-      sy = Math.max(h + 74, Math.min(viewH - 96, sy));
+      sy = Math.max(h + 104, Math.min(viewH - 118, sy));
 
       layouts.push({
         entry,

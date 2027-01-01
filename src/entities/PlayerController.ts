@@ -4,6 +4,7 @@ import type {
   AudioCueName,
   InteractableKind,
   InteractableTarget,
+  PlayerActionKind,
   SurfaceType,
   Vec3,
   VehicleMode,
@@ -11,10 +12,15 @@ import type {
 } from '../types';
 import type { CollisionWorld } from '../world/CollisionWorld';
 import {
+  COAST_START_Z,
   STATIC_COLLIDERS,
+  WATERFALL_SPEC,
   WATER_LEVEL,
+  WHARVES,
   clampToPlayableWorld,
   getInteriorAt,
+  getRiverDistance,
+  getRiverWidth,
   getSurfaceType,
   getTerrainHeight,
   getWalkableHeight,
@@ -45,6 +51,88 @@ const JUMP_VELOCITY = 7.6;
 const TURN_RATE = 11.0;
 
 const JUMP_IGNORE_TAGS: ReadonlySet<string> = new Set(['low_parapet']);
+const LOCKED_ACTION_KINDS: ReadonlySet<PlayerActionKind> = new Set<PlayerActionKind>([
+  'fish_cast',
+  'fish_reel',
+  'pick',
+  'pray',
+  'strike',
+  'pet',
+  'sketch',
+]);
+const VEHICLE_TRANSITION_DURATION = 0.65;
+const BOAT_BOARD_MAX_DIST = 6.5;
+
+function easeOutCubic(t: number): number {
+  const u = Math.max(0, Math.min(1, t));
+  return 1 - Math.pow(1 - u, 3);
+}
+
+/**
+ * Returns true if the given world position is within 6.5m of navigable water or any dock/wharf,
+ * including during flood rises.
+ */
+export function canBoardBoat(
+  pos: Vec3,
+  effectiveWaterLevel: number = WATER_LEVEL,
+): boolean {
+  // 1. Check proximity to any wharf / pier deck
+  for (let i = 0; i < WHARVES.length; i++) {
+    const w = WHARVES[i];
+    const ax = w.basePos.x;
+    const az = w.basePos.z;
+    const bx = w.tipPos.x;
+    const bz = w.tipPos.z;
+    const abx = bx - ax;
+    const abz = bz - az;
+    const lenSq = abx * abx + abz * abz;
+    const t = lenSq > 1e-6 ? Math.max(0, Math.min(1, ((pos.x - ax) * abx + (pos.z - az) * abz) / lenSq)) : 0;
+    const cx = ax + abx * t;
+    const cz = az + abz * t;
+    if (Math.hypot(pos.x - cx, pos.z - cz) <= w.width * 0.5 + BOAT_BOARD_MAX_DIST) {
+      return true;
+    }
+  }
+
+  // 2. Check river bay / channel edge
+  if (getRiverDistance(pos.x, pos.z) <= getRiverWidth(pos.z) * 0.5 + BOAT_BOARD_MAX_DIST) {
+    return true;
+  }
+
+  // 3. Check southern coastal bay
+  if (pos.z >= COAST_START_Z - BOAT_BOARD_MAX_DIST) {
+    return true;
+  }
+
+  // 4. Check waterfall plunge pool
+  if (
+    Math.hypot(
+      pos.x - WATERFALL_SPEC.poolCenter.x,
+      pos.z - WATERFALL_SPEC.poolCenter.z,
+    ) <=
+    WATERFALL_SPEC.poolRadius + BOAT_BOARD_MAX_DIST
+  ) {
+    return true;
+  }
+
+  // 5. Check actual terrain water depth around player (covers seasonal floods!)
+  if (effectiveWaterLevel - getTerrainHeight(pos.x, pos.z) > 0.05) {
+    return true;
+  }
+  const radii = [3.25, BOAT_BOARD_MAX_DIST];
+  for (let ri = 0; ri < radii.length; ri++) {
+    const r = radii[ri];
+    for (let k = 0; k < 8; k++) {
+      const ang = (k / 8) * Math.PI * 2;
+      const sx = pos.x + Math.cos(ang) * r;
+      const sz = pos.z + Math.sin(ang) * r;
+      if (effectiveWaterLevel - getTerrainHeight(sx, sz) > 0.05) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
 interface VehicleSpeedProfile {
   walk: number;
@@ -254,6 +342,23 @@ export class PlayerController {
   private readonly rippleRing2: THREE.Mesh;
   private readonly rippleRing2Mat: THREE.MeshBasicMaterial;
 
+  // Curved V-wake trailing arms for sampan / sailboat
+  private readonly wakeGroup: THREE.Group;
+  private readonly wakeArmL: THREE.Mesh;
+  private readonly wakeArmR: THREE.Mesh;
+  private readonly wakeMat: THREE.MeshBasicMaterial;
+  private readonly wakeCrest: THREE.Mesh;
+  private readonly wakeCrestMat: THREE.MeshBasicMaterial;
+
+  // Slender 3D bamboo fishing rod + bobber line (shown when fishingState !== 'idle')
+  private readonly fishingRodGroup: THREE.Group;
+  private readonly fishingRodTip: THREE.Object3D;
+  private readonly bobberGroup: THREE.Group;
+  private readonly bobberRipple: THREE.Mesh;
+  private readonly bobberRippleMat: THREE.MeshBasicMaterial;
+  private readonly fishingLine: THREE.Line;
+  private readonly fishingLinePositions: Float32Array;
+
   private readonly horseRig: HorseRig;
   private readonly oxCartRig: OxCartRig;
   private readonly sampanRig: SampanRig;
@@ -281,11 +386,24 @@ export class PlayerController {
   private currentWaterLevel = WATER_LEVEL;
   private vehicleMode: VehicleMode = 'foot';
   private stamina = 100;
+  private staminaExhausted = false;
   private lastSyncedStamina = 100;
   private jumpGraceTimer = 0;
   private inputEnabled = true;
   private firstPersonHidden = false;
   private collisionWorld: CollisionWorld | null = null;
+
+  // Interaction action animation state
+  private actionKind: PlayerActionKind | null = null;
+  private actionTimer = 0;
+  private actionDuration = 0.85;
+  private actionMidpointFired = false;
+  private actionOnMidpoint: (() => void) | null = null;
+
+  // Smooth mount/dismount transition state
+  private vehicleTransitionTimer = 0;
+  private vehicleTransitionKind: 'mount' | 'dismount' | 'switch' | null = null;
+  private hasInitializedVehicle = false;
 
   private stridePhase = 0;
   private lastFootstepHalf = 0;
@@ -295,6 +413,7 @@ export class PlayerController {
   private ripplePhase = 0;
   private swimCueTimer = 0;
   private boatCueTimer = 0;
+  private readonly rodTipWorldTemp = new THREE.Vector3();
 
   private readonly keys = new Set<string>();
 
@@ -451,6 +570,51 @@ export class PlayerController {
     this.rippleRing2.rotation.x = -Math.PI / 2;
     this.rippleRing2.visible = false;
     this.group.add(this.rippleRing2);
+
+    // Curved V-wake trailing arms for moving sampan / sailboat
+    this.wakeGroup = new THREE.Group();
+    this.wakeGroup.visible = false;
+    this.wakeMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xeef9f7,
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    const buildWakeWingGeo = (side: -1 | 1): THREE.BufferGeometry => {
+      const geo = trackGeo(new THREE.PlaneGeometry(0.28, 3.8, 2, 10));
+      geo.rotateX(-Math.PI / 2);
+      const attr = geo.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < attr.count; i++) {
+        const px = attr.getX(i);
+        const pz = attr.getZ(i);
+        const t = (pz + 1.9) / 3.8; // 0 = bow/front (+Z), 1 = trailing stern (-Z)
+        const spread = 0.22 + Math.pow(t, 1.15) * 1.95;
+        const widthScale = 0.45 + Math.sin(Math.min(1, t * 1.1) * Math.PI * 0.85) * 1.65;
+        attr.setX(i, px * widthScale + side * spread);
+        attr.setZ(i, -t * 3.8);
+      }
+      geo.computeVertexNormals();
+      return geo;
+    };
+    this.wakeArmL = new THREE.Mesh(buildWakeWingGeo(-1), this.wakeMat);
+    this.wakeArmR = new THREE.Mesh(buildWakeWingGeo(1), this.wakeMat);
+    this.wakeCrestMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    this.wakeCrest = new THREE.Mesh(trackGeo(new THREE.RingGeometry(0.4, 0.56, 18, 1, -Math.PI * 0.35, Math.PI * 0.7)), this.wakeCrestMat);
+    this.wakeCrest.rotation.x = -Math.PI / 2;
+    this.wakeCrest.rotation.z = Math.PI * 0.5;
+    this.wakeGroup.add(this.wakeArmL, this.wakeArmR, this.wakeCrest);
+    this.group.add(this.wakeGroup);
 
     // Legs (pivots at hip height ~0.68m)
     const buildLeg = (side: -1 | 1): THREE.Group => {
@@ -666,6 +830,105 @@ export class PlayerController {
     this.leftArmPivot = buildArm(-1);
     this.rightArmPivot = buildArm(1);
     this.bodyPivot.add(this.leftArmPivot, this.rightArmPivot);
+
+    // Slender 3D Bamboo Fishing Rod attached to right hand (hidden until fishing)
+    const matBambooRod = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xb99852, roughness: 0.72, metalness: 0.04 }),
+    );
+    const matRodNode = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x6e5226, roughness: 0.8 }),
+    );
+    this.fishingRodGroup = new THREE.Group();
+    this.fishingRodGroup.position.set(0, -0.37, 0.04);
+    this.fishingRodGroup.rotation.x = Math.PI * 0.36;
+    this.fishingRodGroup.visible = false;
+
+    const rodButt = castAll(
+      new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.018, 0.024, 0.85, 8)), matBambooRod),
+    );
+    rodButt.position.set(0, 0.38, 0);
+    this.fishingRodGroup.add(rodButt);
+
+    const rodMid = castAll(
+      new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.012, 0.018, 1.05, 7)), matBambooRod),
+    );
+    rodMid.position.set(0, 1.28, -0.02);
+    rodMid.rotation.x = 0.05;
+    this.fishingRodGroup.add(rodMid);
+
+    const rodTipSeg = castAll(
+      new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.005, 0.012, 1.1, 6)), matBambooRod),
+    );
+    rodTipSeg.position.set(0, 2.28, -0.09);
+    rodTipSeg.rotation.x = 0.12;
+    this.fishingRodGroup.add(rodTipSeg);
+
+    const knot1 = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.022, 0.022, 0.03, 7)), matRodNode);
+    knot1.position.set(0, 0.8, 0);
+    const knot2 = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.015, 0.015, 0.026, 7)), matRodNode);
+    knot2.position.set(0, 1.78, -0.045);
+    this.fishingRodGroup.add(knot1, knot2);
+
+    this.fishingRodTip = new THREE.Object3D();
+    this.fishingRodTip.position.set(0, 2.8, -0.17);
+    this.fishingRodGroup.add(this.fishingRodTip);
+    this.rightArmPivot.add(this.fishingRodGroup);
+
+    // Floating red-white painted bobber + soft water ripple in world space
+    this.bobberGroup = new THREE.Group();
+    this.bobberGroup.visible = false;
+    const matBobberTop = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xd94b3b, roughness: 0.45 }),
+    );
+    const matBobberBot = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xf6f0e2, roughness: 0.55 }),
+    );
+    const bobberTop = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(0.068, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.5)),
+      matBobberTop,
+    );
+    const bobberBot = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(0.068, 10, 8, 0, Math.PI * 2, Math.PI * 0.5, Math.PI * 0.5)),
+      matBobberBot,
+    );
+    const bobberStem = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.009, 0.009, 0.14, 6)),
+      matBambooRod,
+    );
+    bobberStem.position.y = 0.09;
+    this.bobberRippleMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xeaf8f6,
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    this.bobberRipple = new THREE.Mesh(
+      trackGeo(new THREE.RingGeometry(0.11, 0.16, 20)),
+      this.bobberRippleMat,
+    );
+    this.bobberRipple.rotation.x = -Math.PI / 2;
+    this.bobberRipple.position.y = 0.015;
+    this.bobberGroup.add(bobberTop, bobberBot, bobberStem, this.bobberRipple);
+    this.scene.add(this.bobberGroup);
+
+    // Fishing line connecting rod tip to floating bobber (8-segment gentle catenary)
+    this.fishingLinePositions = new Float32Array(9 * 3);
+    const lineGeo = trackGeo(new THREE.BufferGeometry());
+    lineGeo.setAttribute('position', new THREE.BufferAttribute(this.fishingLinePositions, 3));
+    const lineMat = trackMat(
+      new THREE.LineBasicMaterial({
+        color: 0xf4f0e4,
+        transparent: true,
+        opacity: 0.72,
+      }),
+    );
+    this.fishingLine = new THREE.Line(lineGeo, lineMat);
+    this.fishingLine.frustumCulled = false;
+    this.fishingLine.visible = false;
+    this.scene.add(this.fishingLine);
 
     // Wooden Traveler's Staff slung on back with red silk tassel
     this.staffGroup = new THREE.Group();
@@ -1282,8 +1545,15 @@ export class PlayerController {
   }
 
   private applyVehicleModeInternal(mode: VehicleMode): void {
+    const prevMode = this.vehicleMode;
     this.vehicleMode = mode;
     this.applyVehicleVisibility();
+    if (this.hasInitializedVehicle && prevMode !== mode) {
+      this.vehicleTransitionTimer = VEHICLE_TRANSITION_DURATION;
+      this.vehicleTransitionKind =
+        mode === 'foot' ? 'dismount' : prevMode === 'foot' ? 'mount' : 'switch';
+    }
+    this.hasInitializedVehicle = true;
     if (mode !== 'foot') {
       if (this.resting) {
         this.resting = false;
@@ -1293,6 +1563,9 @@ export class PlayerController {
       if (this.isSwimming) {
         this.isSwimming = false;
         this.store.setIsSwimming(false);
+      }
+      if (this.actionKind) {
+        this.clearActionAnim();
       }
     }
     // Re-seat smoothly onto the proper surface height
@@ -1305,6 +1578,58 @@ export class PlayerController {
     this.velY = 0;
     this.grounded = true;
     this.group.position.set(this.pos.x, this.pos.y, this.pos.z);
+  }
+
+  canBoardBoat(effectiveWaterLevel: number = this.currentWaterLevel): boolean {
+    return canBoardBoat(this.pos, effectiveWaterLevel);
+  }
+
+  getVehicleTransitionProgress(): number {
+    if (!this.vehicleTransitionKind || this.vehicleTransitionTimer <= 0) return 1;
+    return 1 - Math.max(0, Math.min(1, this.vehicleTransitionTimer / VEHICLE_TRANSITION_DURATION));
+  }
+
+  playAction(
+    kind: PlayerActionKind,
+    durationSec = 0.85,
+    onMidpoint?: () => void,
+  ): void {
+    const dur = Math.max(0.2, Number.isFinite(durationSec) ? durationSec : 0.85);
+    this.actionKind = kind;
+    this.actionTimer = 0;
+    this.actionDuration = dur;
+    this.actionMidpointFired = false;
+    this.actionOnMidpoint = onMidpoint ?? null;
+    if (kind === 'wave') {
+      this.waveTimer = dur;
+    }
+    if (this.resting && kind !== 'sketch' && kind !== 'pray' && kind !== 'wave') {
+      this.setResting(false);
+    }
+    if (LOCKED_ACTION_KINDS.has(kind)) {
+      this.moving = false;
+      this.currentSpeed = 0;
+      this.speedNorm = 0;
+    }
+    this.store.setActiveActionAnim(kind, dur);
+  }
+
+  isPlayingAction(): boolean {
+    return this.actionKind !== null;
+  }
+
+  getActiveActionKind(): PlayerActionKind | null {
+    return this.actionKind;
+  }
+
+  private clearActionAnim(): void {
+    this.actionKind = null;
+    this.actionTimer = 0;
+    this.actionMidpointFired = false;
+    this.actionOnMidpoint = null;
+    if (this.store.getSnapshot().activeActionAnim !== null) {
+      this.store.setActiveActionAnim(null);
+    }
   }
 
   setVehicleMode(mode: VehicleMode): void {
@@ -1409,7 +1734,7 @@ export class PlayerController {
   }
 
   triggerWave(): void {
-    this.waveTimer = 1.6;
+    this.playAction('wave', 1.6);
   }
 
   teleportTo(pos: Vec3, yaw?: number): void {
@@ -1440,7 +1765,9 @@ export class PlayerController {
   syncFromState(): void {
     const snap = this.store.getSnapshot();
     this.vehicleMode = snap.vehicleMode;
+    this.hasInitializedVehicle = true;
     this.stamina = snap.stamina;
+    this.staminaExhausted = snap.stamina <= 0.5;
     this.lastSyncedStamina = snap.stamina;
     this.currentWaterLevel = snap.effectiveWaterLevel ?? WATER_LEVEL;
     this.applyVehicleVisibility();
@@ -1471,6 +1798,7 @@ export class PlayerController {
   ): void {
     const clampedDt = Math.min(Math.max(dt, 0), 0.05);
     this.currentWaterLevel = effectiveWaterLevel;
+    this.store.tickStaminaBuff(clampedDt);
     const snap = this.store.getSnapshot();
     const controlsActive = this.inputEnabled && snap.activeModal === 'none';
 
@@ -1478,12 +1806,38 @@ export class PlayerController {
       this.jumpGraceTimer = Math.max(0, this.jumpGraceTimer - clampedDt);
     }
 
+    // Advance smooth vehicle mount/dismount ease
+    if (this.vehicleTransitionTimer > 0) {
+      this.vehicleTransitionTimer = Math.max(0, this.vehicleTransitionTimer - clampedDt);
+      if (this.vehicleTransitionTimer === 0) {
+        this.vehicleTransitionKind = null;
+      }
+    }
+
+    // Advance active procedural action animation & midpoint callback (~45%)
+    if (this.actionKind !== null) {
+      this.actionTimer += clampedDt;
+      const progress = this.actionDuration > 0 ? this.actionTimer / this.actionDuration : 1;
+      if (!this.actionMidpointFired && progress >= 0.45) {
+        this.actionMidpointFired = true;
+        const cb = this.actionOnMidpoint;
+        this.actionOnMidpoint = null;
+        if (cb) cb();
+      }
+      if (this.actionTimer >= this.actionDuration) {
+        this.clearActionAnim();
+      }
+    }
+
+    const actionLocksMovement =
+      this.actionKind !== null && LOCKED_ACTION_KINDS.has(this.actionKind);
+
     // Read movement input in camera-relative horizontal basis
     let inputX = 0;
     let inputZ = 0;
     let fastHeld = false;
 
-    if (controlsActive) {
+    if (controlsActive && !actionLocksMovement) {
       if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) inputZ += 1;
       if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) inputZ -= 1;
       if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) inputX += 1;
@@ -1518,14 +1872,23 @@ export class PlayerController {
     const profile = VEHICLE_PROFILES[this.vehicleMode];
     const inBoat = isWaterVehicle(this.vehicleMode);
 
-    // Light relaxing stamina (zero death/fail: reaching 0 only eases down to calm cruise!)
-    const canSprint = fastHeld && hasMoveInput && !this.resting && this.stamina > 0.5;
+    // Relaxing stamina rhythm (zero death/fail: reaching 0 only eases down to calm walk!)
+    const buffMult = snap.staminaBuff ? snap.staminaBuff.regenMultiplier : 1.0;
+    if (this.staminaExhausted && this.stamina >= 12) {
+      this.staminaExhausted = false;
+    }
+    const canSprint =
+      fastHeld && hasMoveInput && !this.resting && !this.staminaExhausted && this.stamina > 0.5;
     if (canSprint) {
       const drain = this.isSwimming ? 5.2 : profile.staminaDrainPerSec;
       this.stamina = Math.max(0, this.stamina - drain * clampedDt);
+      if (this.stamina <= 0.01) {
+        this.stamina = 0;
+        this.staminaExhausted = true;
+      }
     } else {
-      const refillRate = this.resting ? 30.0 : hasMoveInput ? 10.5 : 20.0;
-      this.stamina = Math.min(100, this.stamina + refillRate * clampedDt);
+      const baseRefill = this.resting ? 28.0 : hasMoveInput ? 3.8 : 11.0;
+      this.stamina = Math.min(100, this.stamina + baseRefill * buffMult * clampedDt);
     }
     if (
       Math.abs(this.stamina - this.lastSyncedStamina) >= 0.35 ||
@@ -1810,7 +2173,7 @@ export class PlayerController {
 
     this.ripplePhase = (this.ripplePhase + clampedDt * (this.moving ? 1.05 : 0.42)) % 1.0;
 
-    this.updateAnimation(elapsedSec, groundY, effectiveWaterLevel, nightFactor);
+    this.updateAnimation(elapsedSec, groundY, effectiveWaterLevel, nightFactor, snap.fishingState);
 
     this.group.position.set(this.pos.x, this.pos.y, this.pos.z);
     this.group.rotation.y = this.yaw;
@@ -1849,11 +2212,23 @@ export class PlayerController {
     };
 
     if (collisionWorld) {
-      const worldRes = collisionWorld.resolveCircleMove(rx, rz, radius, 4, ignoreTags);
-      rx = worldRes.x;
-      rz = worldRes.z;
-      if (extraColliders && extraColliders.length > 0) {
-        passCircles(extraColliders);
+      const hasExtras = Boolean(extraColliders && extraColliders.length > 0);
+      const passes = hasExtras ? 2 : 1;
+      for (let i = 0; i < passes; i++) {
+        const worldRes = collisionWorld.resolveCircleMove(
+          rx,
+          rz,
+          radius,
+          i === 0 ? 4 : 2,
+          ignoreTags,
+        );
+        rx = worldRes.x;
+        rz = worldRes.z;
+        if (hasExtras && extraColliders) {
+          passCircles(extraColliders);
+        }
+      }
+      if (hasExtras) {
         const finalRes = collisionWorld.resolveCircleMove(rx, rz, radius, 2, ignoreTags);
         rx = finalRes.x;
         rz = finalRes.z;
@@ -1875,6 +2250,7 @@ export class PlayerController {
     groundY: number,
     effectiveWaterLevel: number,
     nightFactor: number,
+    fishingState: string = 'idle',
   ): void {
     const rest = this.restBlend;
     const swim = this.swimBlend;
@@ -1885,6 +2261,24 @@ export class PlayerController {
     const jogFactor = onFoot
       ? Math.max(0, (this.currentSpeed - WALK_SPEED) / (JOG_SPEED - WALK_SPEED))
       : 0;
+
+    // Smooth mount/dismount transition ease (~0.65s)
+    const transP = this.getVehicleTransitionProgress();
+    const easedTrans = easeOutCubic(transP);
+    let mountDropY = 0;
+    let dismountHopY = 0;
+    if (this.vehicleTransitionKind === 'mount' || this.vehicleTransitionKind === 'switch') {
+      const sScale = 0.82 + easedTrans * 0.18;
+      this.vehicleRoot.scale.set(sScale, sScale, sScale);
+      this.vehicleRoot.position.y = (1 - easedTrans) * -0.28;
+      mountDropY = (1 - easedTrans) * -0.24;
+    } else {
+      this.vehicleRoot.scale.set(1, 1, 1);
+      this.vehicleRoot.position.y = 0;
+      if (this.vehicleTransitionKind === 'dismount') {
+        dismountHopY = Math.sin(transP * Math.PI) * 0.24;
+      }
+    }
 
     // Squash / stretch on jump takeoff and landing
     let sy = 1 - this.landingSquash;
@@ -1956,7 +2350,7 @@ export class PlayerController {
       riderZOffset = -1.45;
     }
 
-    this.visualRoot.position.set(0, riderYOffset, riderZOffset);
+    this.visualRoot.position.set(0, riderYOffset + mountDropY + dismountHopY, riderZOffset);
 
     // Shadow disc (hide in deep water/boat, soften on jump)
     const hideShadow = this.firstPersonHidden || this.isSwimming || inBoat;
@@ -1994,23 +2388,143 @@ export class PlayerController {
       this.rippleRing2Mat.opacity = Math.sin(p2 * Math.PI) * (this.moving ? 0.45 : 0.24);
     }
 
+    // Curved V-wake trailing behind moving sampan / sailboat
+    const showWake = !this.firstPersonHidden && inBoat && this.currentSpeed > 0.35;
+    this.wakeGroup.visible = showWake;
+    if (showWake) {
+      const wakeY = effectiveWaterLevel - this.pos.y + 0.04;
+      const speedRatio = Math.min(1, this.currentSpeed / (this.vehicleMode === 'sailboat' ? 14 : 10));
+      const lengthScale = (this.vehicleMode === 'sailboat' ? 1.38 : 0.92) * (0.65 + speedRatio * 0.75);
+      const widthScale = (this.vehicleMode === 'sailboat' ? 1.25 : 0.86) * (0.78 + speedRatio * 0.38);
+      const zStart = this.vehicleMode === 'sailboat' ? 2.4 : 1.1;
+      const shimmer = 0.88 + Math.sin(elapsedSec * 7.5) * 0.12;
+      this.wakeGroup.position.set(0, wakeY, zStart);
+      this.wakeGroup.scale.set(widthScale, 1, lengthScale);
+      this.wakeMat.opacity = speedRatio * 0.52 * shimmer;
+      this.wakeCrest.position.set(0, 0.01, this.vehicleMode === 'sailboat' ? 0.5 : 0.25);
+      this.wakeCrest.scale.setScalar(this.vehicleMode === 'sailboat' ? 1.45 : 0.85);
+      this.wakeCrestMat.opacity = speedRatio * 0.46 * shimmer;
+    }
+
     // Stride wave & breath
     const s = Math.sin(this.stridePhase);
     const c = Math.cos(this.stridePhase);
     const breath = Math.sin(elapsedSec * 2.1);
 
     // Body height & lean (sitting in horse/ox_cart/sampan keeps legs neatly seated)
-    const mountedSit = this.vehicleMode === 'horse' || this.vehicleMode === 'ox_cart' || this.vehicleMode === 'sampan' ? 1 : 0;
+    const mountedSit =
+      this.vehicleMode === 'horse' || this.vehicleMode === 'ox_cart' || this.vehicleMode === 'sampan'
+        ? 1
+        : 0;
     const poseSit = Math.max(rest, mountedSit);
     const walkBob = onFoot ? Math.abs(c) * 0.055 * moveFactor * active : 0;
     const swimBob = Math.sin(elapsedSec * 2.2) * 0.06 * swim;
     const sitDrop = -0.37 * poseSit + (this.vehicleMode === 'horse' ? 0.08 : 0);
 
-    this.bodyPivot.position.y = 0.68 + walkBob + swimBob + breath * 0.014 + sitDrop;
+    // Procedural action animation offsets
+    const actKind = this.actionKind;
+    const actP =
+      actKind !== null && this.actionDuration > 0
+        ? Math.max(0, Math.min(1, this.actionTimer / this.actionDuration))
+        : 0;
+    const actEnv = actKind !== null ? Math.sin(actP * Math.PI) : 0;
+
+    let actBodyDrop = 0;
+    let actBodyPitch = 0;
+    let actBodyYaw = 0;
+    let actHeadPitch = 0;
+    let actLeftArmX: number | null = null;
+    let actLeftArmZ: number | null = null;
+    let actRightArmX: number | null = null;
+    let actRightArmZ: number | null = null;
+
+    if (actKind === 'pick') {
+      actBodyDrop = -0.2 * actEnv;
+      actBodyPitch = 0.72 * actEnv;
+      actHeadPitch = -0.18 * actEnv;
+      actRightArmX = -1.15 * actEnv;
+      actRightArmZ = -0.16 * actEnv;
+      actLeftArmX = -0.28 * actEnv;
+      actLeftArmZ = 0.25 * actEnv;
+    } else if (actKind === 'pray') {
+      actBodyDrop = -0.04 * actEnv;
+      actBodyPitch = 0.42 * actEnv;
+      actHeadPitch = 0.22 * actEnv;
+      actLeftArmX = -1.25 * actEnv;
+      actLeftArmZ = -0.38 * actEnv;
+      actRightArmX = -1.25 * actEnv;
+      actRightArmZ = 0.38 * actEnv;
+    } else if (actKind === 'strike') {
+      const swing = actP < 0.38 ? -actP / 0.38 : Math.cos(((actP - 0.38) / 0.62) * Math.PI * 0.5) * -1 + (1 - Math.cos(((actP - 0.38) / 0.62) * Math.PI)) * 0.68;
+      actBodyYaw = -swing * 0.32 * actEnv;
+      actBodyPitch = (actP >= 0.38 ? 0.24 : -0.08) * actEnv;
+      actRightArmX = -1.05 - swing * 1.15;
+      actRightArmZ = -0.22;
+      actLeftArmX = -0.25 * actEnv;
+    } else if (actKind === 'sketch') {
+      actBodyDrop = -0.22 * actEnv;
+      actBodyPitch = 0.26 * actEnv;
+      actHeadPitch = 0.24 * actEnv;
+      actLeftArmX = -0.82 * actEnv;
+      actLeftArmZ = -0.28 * actEnv;
+      actRightArmX = -0.95 * actEnv + Math.sin(elapsedSec * 14.0) * 0.14 * actEnv;
+      actRightArmZ = 0.18 * actEnv + Math.cos(elapsedSec * 10.5) * 0.16 * actEnv;
+    } else if (actKind === 'pet') {
+      const stroke = Math.sin(actP * Math.PI * 3.0) * 0.28;
+      actBodyDrop = -0.26 * actEnv;
+      actBodyPitch = 0.52 * actEnv;
+      actHeadPitch = -0.1 * actEnv;
+      actRightArmX = (-1.1 + stroke) * actEnv;
+      actRightArmZ = -0.12 * actEnv;
+      actLeftArmX = -0.45 * actEnv;
+      actLeftArmZ = 0.18 * actEnv;
+    } else if (actKind === 'cook') {
+      actBodyDrop = -0.2 * actEnv;
+      actBodyPitch = 0.36 * actEnv;
+      actRightArmX = -0.92 * actEnv + Math.sin(elapsedSec * 8.5) * 0.16 * actEnv;
+      actRightArmZ = -0.18 * actEnv + Math.cos(elapsedSec * 8.5) * 0.22 * actEnv;
+      actLeftArmX = -0.58 * actEnv;
+      actLeftArmZ = 0.24 * actEnv;
+    } else if (actKind === 'fish_cast') {
+      // Wind-up overhead then clean forward cast arc
+      const castArc = actP < 0.4 ? -actP / 0.4 : -1 + ((actP - 0.4) / 0.6) * 2.1;
+      actBodyPitch = castArc * 0.18 * actEnv;
+      actRightArmX = -1.65 + castArc * 0.85;
+      actRightArmZ = -0.12;
+      actLeftArmX = -0.48 * actEnv;
+    } else if (actKind === 'fish_reel') {
+      // Smooth upward/backward tug on bamboo rod
+      actBodyPitch = -0.22 * actEnv;
+      actRightArmX = -1.42 * actEnv - Math.sin(actP * Math.PI * 2.0) * 0.18;
+      actRightArmZ = -0.16;
+      actLeftArmX = -1.05 * actEnv;
+      actLeftArmZ = -0.25 * actEnv;
+    } else if (actKind === 'scatter_rice') {
+      const toss = Math.sin(actP * Math.PI * 2.5);
+      actBodyPitch = 0.2 * actEnv;
+      actBodyYaw = toss * 0.16 * actEnv;
+      actRightArmX = (-0.85 + Math.abs(toss) * -0.42) * actEnv;
+      actRightArmZ = (-0.28 + toss * 0.45) * actEnv;
+    }
+
+    const isFishingActive =
+      fishingState !== 'idle' || actKind === 'fish_cast' || actKind === 'fish_reel';
+    if (isFishingActive && actKind === null) {
+      // Holding bamboo fishing rod calmly over water
+      const nibble = fishingState === 'bite' ? Math.sin(elapsedSec * 22.0) * 0.14 : Math.sin(elapsedSec * 1.8) * 0.03;
+      actRightArmX = -0.92 + nibble;
+      actRightArmZ = -0.1;
+      actLeftArmX = -0.62;
+      actLeftArmZ = -0.2;
+    }
+
+    this.bodyPivot.position.y = 0.68 + walkBob + swimBob + breath * 0.014 + sitDrop + actBodyDrop;
     this.bodyPivot.rotation.x =
       (0.08 * moveFactor + 0.12 * jogFactor) * active * (onFoot ? 1 : 0) +
       0.05 * poseSit * (1 - swim) +
-      (this.moving ? 0.38 : 0.14) * swim;
+      (this.moving ? 0.38 : 0.14) * swim +
+      actBodyPitch;
+    this.bodyPivot.rotation.y = actBodyYaw;
     this.bodyPivot.rotation.z = s * 0.035 * moveFactor * active * (onFoot ? 1 : 0);
 
     // Legs (walk swing vs seated vs gentle swim flutter kick)
@@ -2034,8 +2548,8 @@ export class PlayerController {
       this.rightLegPivot.rotation.y = 0;
     } else {
       const legSwing = onFoot ? s * (0.48 + 0.24 * jogFactor) * moveFactor * active : 0;
-      this.leftLegPivot.position.y = 0.68 - 0.37 * poseSit;
-      this.rightLegPivot.position.y = 0.68 - 0.37 * poseSit;
+      this.leftLegPivot.position.y = 0.68 - 0.37 * poseSit + actBodyDrop * 0.65;
+      this.rightLegPivot.position.y = 0.68 - 0.37 * poseSit + actBodyDrop * 0.65;
       this.leftLegPivot.rotation.x = legSwing - 1.38 * poseSit;
       this.rightLegPivot.rotation.x = -legSwing - 1.38 * poseSit;
       this.leftLegPivot.rotation.z = -0.28 * poseSit;
@@ -2047,7 +2561,7 @@ export class PlayerController {
     this.tunicSkirt.rotation.x = -0.1 * moveFactor * active - 0.14 * poseSit;
     this.tunicSkirt.scale.set(1 + poseSit * 0.22, 1 - poseSit * 0.22, 1 + poseSit * 0.22);
 
-    // Arms (swimming breaststroke / calm swing / waving)
+    // Arms (swimming breaststroke / calm swing / waving / interaction actions)
     if (swim > 0.05) {
       const stroke = elapsedSec * (this.moving ? 4.8 : 2.1);
       const sweep = Math.sin(stroke);
@@ -2058,10 +2572,14 @@ export class PlayerController {
       this.rightArmPivot.rotation.z = (-0.35 - sweep * 0.72) * swim;
     } else {
       const armSwing = onFoot ? -s * (0.52 + 0.26 * jogFactor) * moveFactor * active : 0;
-      this.leftArmPivot.rotation.x = armSwing - 0.45 * poseSit;
-      this.leftArmPivot.rotation.z = 0.06 + 0.22 * poseSit + breath * 0.015;
+      this.leftArmPivot.rotation.x = actLeftArmX !== null ? actLeftArmX : armSwing - 0.45 * poseSit;
+      this.leftArmPivot.rotation.z =
+        actLeftArmZ !== null ? actLeftArmZ : 0.06 + 0.22 * poseSit + breath * 0.015;
 
-      if (this.waveTimer > 0) {
+      if (actRightArmX !== null || actRightArmZ !== null) {
+        this.rightArmPivot.rotation.x = actRightArmX ?? 0;
+        this.rightArmPivot.rotation.z = actRightArmZ ?? -0.08;
+      } else if (this.waveTimer > 0) {
         const waveFade = Math.min(1, this.waveTimer * 2.5);
         const waveOsc = Math.sin(elapsedSec * 12.5) * 0.28;
         this.rightArmPivot.rotation.x = -0.35 * waveFade;
@@ -2072,7 +2590,47 @@ export class PlayerController {
       }
     }
 
-    this.headPivot.rotation.x = breath * 0.018 + 0.1 * poseSit - 0.04 * moveFactor * active;
+    // Update 3D bamboo fishing rod, bobber, and catenary line
+    this.fishingRodGroup.visible = isFishingActive;
+    const showBobber =
+      isFishingActive &&
+      (fishingState === 'waiting' || fishingState === 'bite' || fishingState === 'caught' || actKind === 'fish_cast');
+    this.bobberGroup.visible = showBobber;
+    this.fishingLine.visible = showBobber;
+    if (showBobber) {
+      const castDist = actKind === 'fish_cast' ? 1.8 + easeOutCubic(actP) * 3.4 : 4.6;
+      const fwdX = Math.sin(this.yaw);
+      const fwdZ = Math.cos(this.yaw);
+      const bx = this.pos.x + fwdX * castDist;
+      const bz = this.pos.z + fwdZ * castDist;
+      const isBite = fishingState === 'bite';
+      const bobYOffset = isBite
+        ? -0.14 + Math.sin(elapsedSec * 24.0) * 0.08
+        : Math.sin(elapsedSec * 2.8) * 0.035;
+      const by = effectiveWaterLevel + bobYOffset;
+      this.bobberGroup.position.set(bx, by, bz);
+
+      const rp = (elapsedSec * (isBite ? 2.4 : 0.75)) % 1.0;
+      this.bobberRipple.scale.setScalar((isBite ? 1.8 : 0.9) + rp * (isBite ? 3.2 : 1.5));
+      this.bobberRippleMat.opacity = Math.sin(rp * Math.PI) * (isBite ? 0.85 : 0.38);
+
+      // Keep world matrix fresh for rod tip position
+      this.group.updateMatrixWorld(true);
+      this.fishingRodTip.getWorldPosition(this.rodTipWorldTemp);
+      const attr = this.fishingLine.geometry.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i <= 8; i++) {
+        const t = i / 8;
+        const lx = this.rodTipWorldTemp.x + (bx - this.rodTipWorldTemp.x) * t;
+        const lz = this.rodTipWorldTemp.z + (bz - this.rodTipWorldTemp.z) * t;
+        const sag = Math.sin(t * Math.PI) * (isBite ? 0.05 : 0.38);
+        const ly = this.rodTipWorldTemp.y + (by - this.rodTipWorldTemp.y) * t - sag;
+        attr.setXYZ(i, lx, ly, lz);
+      }
+      attr.needsUpdate = true;
+    }
+
+    this.headPivot.rotation.x =
+      breath * 0.018 + 0.1 * poseSit - 0.04 * moveFactor * active + actHeadPitch;
     this.headPivot.rotation.y = Math.sin(elapsedSec * 0.8) * 0.04 * (1 - moveFactor);
 
     // Scarf & staff tassel react dynamically to breeze and speed
@@ -2205,6 +2763,8 @@ export class PlayerController {
     this.unsubs.length = 0;
 
     this.scene.remove(this.group);
+    this.scene.remove(this.bobberGroup);
+    this.scene.remove(this.fishingLine);
     for (const g of this.ownedGeometries) g.dispose();
     for (const m of this.ownedMaterials) m.dispose();
     for (const t of this.ownedTextures) t.dispose();

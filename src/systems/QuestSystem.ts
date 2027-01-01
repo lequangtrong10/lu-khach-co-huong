@@ -7,6 +7,7 @@ import {
   type NpcRuntimeSnapshot,
   type QuestGuideMarker,
   type QuestId,
+  type QuestMarkerMode,
   type QuestProgress,
   type Vec3,
 } from '../types';
@@ -301,13 +302,26 @@ export class QuestSystem {
   }
 
   /**
-   * Computes live world-space guide markers for every remaining objective
-   * across all 12 active/ready quests.
+   * Computes live world-space guide markers respecting `markerMode`:
+   * - `'off'` -> returns `[]`
+   * - `'tracked_only'` (default) -> markers ONLY for `trackedQuestId` (or first active/ready quest if null)
+   * - `'all'` -> markers for all active/ready quests
    */
   getActiveGuideMarkers(
     npcSnapshots: readonly NpcRuntimeSnapshot[],
+    markerMode?: QuestMarkerMode,
+    trackedQuestId?: QuestId | null,
   ): QuestGuideMarker[] {
     const snap = this.store.getSnapshot();
+    const mode: QuestMarkerMode = markerMode ?? snap.questMarkerMode ?? 'tracked_only';
+    if (mode === 'off') return [];
+
+    const effectiveTrackedQuestId =
+      mode === 'tracked_only'
+        ? (trackedQuestId ?? snap.trackedQuestId ?? this.getActiveTrackerSummary()[0]?.id ?? null)
+        : null;
+    if (mode === 'tracked_only' && !effectiveTrackedQuestId) return [];
+
     const collected = new Set(snap.collectedIds);
     const discovered = new Set(snap.discoveredLandmarks);
     const litLanterns = new Set(snap.litLanternIds);
@@ -670,6 +684,9 @@ export class QuestSystem {
       });
     }
 
+    if (mode === 'tracked_only' && effectiveTrackedQuestId) {
+      return markers.filter((m) => m.questId === effectiveTrackedQuestId);
+    }
     return markers;
   }
 

@@ -3,6 +3,62 @@ import type { CameraViewMode, Vec3, VehicleMode } from '../types';
 import type { CollisionWorld } from '../world/CollisionWorld';
 import { getInteriorAt, getWalkableHeight } from '../world/TerrainHeight';
 
+export type CameraCinematicPreset = 'seat' | 'performance' | 'fishing' | 'sketch';
+
+interface CinematicPresetConfig {
+  yawOffsetRad: number;
+  pitch: number;
+  distanceDelta: number;
+  focusYOffset: number;
+  swayYawAmp: number;
+  swayYawFreq: number;
+  swayPitchAmp: number;
+  swayDistAmp: number;
+}
+
+const CINEMATIC_PRESETS: Record<CameraCinematicPreset, CinematicPresetConfig> = {
+  seat: {
+    yawOffsetRad: (32 * Math.PI) / 180,
+    pitch: 0.18,
+    distanceDelta: 2.6,
+    focusYOffset: -0.35,
+    swayYawAmp: 0.048,
+    swayYawFreq: 0.24,
+    swayPitchAmp: 0.014,
+    swayDistAmp: 0.18,
+  },
+  performance: {
+    yawOffsetRad: (-24 * Math.PI) / 180,
+    pitch: 0.16,
+    distanceDelta: 1.8,
+    focusYOffset: 0.12,
+    swayYawAmp: 0.085,
+    swayYawFreq: 0.2,
+    swayPitchAmp: 0.018,
+    swayDistAmp: 0.22,
+  },
+  fishing: {
+    yawOffsetRad: (38 * Math.PI) / 180,
+    pitch: 0.24,
+    distanceDelta: 0.8,
+    focusYOffset: -0.1,
+    swayYawAmp: 0.032,
+    swayYawFreq: 0.19,
+    swayPitchAmp: 0.01,
+    swayDistAmp: 0.12,
+  },
+  sketch: {
+    yawOffsetRad: (-18 * Math.PI) / 180,
+    pitch: 0.14,
+    distanceDelta: 3.2,
+    focusYOffset: 0.35,
+    swayYawAmp: 0.028,
+    swayYawFreq: 0.16,
+    swayPitchAmp: 0.01,
+    swayDistAmp: 0.14,
+  },
+};
+
 const MIN_PITCH = (-58 * Math.PI) / 180;
 const MAX_PITCH = 1.08;
 const FP_MIN_PITCH = (-65 * Math.PI) / 180;
@@ -84,6 +140,18 @@ export class CameraRig {
   private titleMode = true;
   private photoMode = false;
   private inputEnabled = true;
+
+  // Cinematic seat / performance / fishing / sketch framing state
+  private cinematicActive = false;
+  private cinematicPreset: CameraCinematicPreset | null = null;
+  private autoSeatCinematic = false;
+  private wasResting = false;
+  private cinematicYielded = false;
+  private cinematicBaseYaw = 0;
+  private savedNormalYaw = 0;
+  private savedNormalPitch = 0.28;
+  private savedNormalDistance = 9.8;
+  private currentFocusYOffset = 0;
 
   private smoothedTarget = new THREE.Vector3(0, 5.5, 11);
   private smoothedCamPos = new THREE.Vector3(4, 9.5, 22);
@@ -262,6 +330,44 @@ export class CameraRig {
     }
   }
 
+  setCinematic(active: boolean, preset: CameraCinematicPreset = 'seat'): void {
+    if (active) {
+      const enteringNew = !this.cinematicActive || this.cinematicPreset !== preset;
+      if (!this.cinematicActive && !this.autoSeatCinematic) {
+        this.savedNormalYaw = this.targetYaw;
+        this.savedNormalPitch = this.targetPitch;
+        this.savedNormalDistance = this.targetDistance;
+      }
+      if (enteringNew) {
+        this.cinematicBaseYaw = this.autoSeatCinematic ? this.savedNormalYaw : this.targetYaw;
+        this.cinematicYielded = false;
+      }
+      this.cinematicActive = true;
+      this.cinematicPreset = preset;
+      return;
+    }
+
+    if (this.cinematicActive) {
+      this.cinematicActive = false;
+      this.cinematicPreset = null;
+      if (!this.autoSeatCinematic && !this.cinematicYielded) {
+        this.targetPitch = this.savedNormalPitch;
+        this.targetDistance = this.savedNormalDistance;
+      }
+      this.cinematicYielded = false;
+    }
+  }
+
+  isCinematicActive(): boolean {
+    return this.cinematicActive || this.autoSeatCinematic;
+  }
+
+  getCinematicPreset(): CameraCinematicPreset | null {
+    if (this.cinematicActive && this.cinematicPreset) return this.cinematicPreset;
+    if (this.autoSeatCinematic) return 'seat';
+    return null;
+  }
+
   setInputEnabled(enabled: boolean): void {
     this.inputEnabled = enabled;
     if (!enabled) {
@@ -365,21 +471,72 @@ export class CameraRig {
     } else if (this.inputEnabled) {
       const orbitScale = this.photoMode ? 0.72 : 1.0;
       if (this.keys.has('KeyQ')) {
+        this.cinematicYielded = true;
         this.targetYaw += KEY_ORBIT_SPEED * orbitScale * clampedDt;
       }
       if (this.keys.has('KeyZ')) {
+        this.cinematicYielded = true;
         this.targetYaw -= KEY_ORBIT_SPEED * orbitScale * clampedDt;
       }
-      if (
-        this.viewMode === 'third_person' &&
-        isResting &&
-        !this.isDragging &&
-        !this.pointerLocked &&
-        !this.photoMode
-      ) {
-        this.targetYaw += 0.06 * clampedDt;
+    }
+
+    // Track automatic serene side-framing when sitting/resting
+    if (isResting !== this.wasResting) {
+      this.wasResting = isResting;
+      if (isResting && !this.titleMode && !this.photoMode && this.viewMode === 'third_person') {
+        if (!this.cinematicActive) {
+          this.savedNormalYaw = this.targetYaw;
+          this.savedNormalPitch = this.targetPitch;
+          this.savedNormalDistance = this.targetDistance;
+          this.cinematicBaseYaw = this.targetYaw;
+        }
+        this.autoSeatCinematic = true;
+        this.cinematicYielded = false;
+      } else if (!isResting && this.autoSeatCinematic) {
+        this.autoSeatCinematic = false;
+        if (!this.cinematicActive && !this.cinematicYielded) {
+          this.targetPitch = this.savedNormalPitch;
+          this.targetDistance = this.savedNormalDistance;
+          this.targetYaw = this.savedNormalYaw;
+        }
+        this.cinematicYielded = false;
       }
     }
+
+    const activePreset: CameraCinematicPreset | null =
+      !this.titleMode &&
+      !this.photoMode &&
+      this.viewMode === 'third_person' &&
+      !this.isDragging &&
+      !this.pointerLocked &&
+      !this.cinematicYielded
+        ? this.cinematicActive && this.cinematicPreset
+          ? this.cinematicPreset
+          : this.autoSeatCinematic
+            ? 'seat'
+            : null
+        : null;
+
+    let desiredFocusYOffset = 0;
+    if (activePreset) {
+      const cfg = CINEMATIC_PRESETS[activePreset];
+      const baseDist =
+        this.savedNormalDistance > 0
+          ? this.savedNormalDistance
+          : VEHICLE_CAMERA_FRAMING[this.vehicleMode].tpDistance;
+      this.targetYaw =
+        this.cinematicBaseYaw +
+        cfg.yawOffsetRad +
+        Math.sin(elapsedSec * cfg.swayYawFreq) * cfg.swayYawAmp;
+      this.targetPitch = cfg.pitch + Math.sin(elapsedSec * (cfg.swayYawFreq * 0.85)) * cfg.swayPitchAmp;
+      this.targetDistance = Math.min(
+        NORMAL_MAX_DIST,
+        baseDist + cfg.distanceDelta + Math.sin(elapsedSec * (cfg.swayYawFreq * 0.72)) * cfg.swayDistAmp,
+      );
+      desiredFocusYOffset = cfg.focusYOffset;
+    }
+
+    this.currentFocusYOffset += (desiredFocusYOffset - this.currentFocusYOffset) * (1 - Math.exp(-3.8 * clampedDt));
 
     if (!this.titleMode && this.viewMode === 'first_person') {
       this.updateFirstPerson(clampedDt, target, isResting);
@@ -391,9 +548,10 @@ export class CameraRig {
     this.targetDistance = Math.max(minD, Math.min(maxD, this.targetDistance));
     this.targetPitch = Math.max(MIN_PITCH, Math.min(MAX_PITCH, this.targetPitch));
 
-    const rotDamp = this.photoMode ? 7.5 : 10.5;
+    const inCinematicEase = activePreset !== null;
+    const rotDamp = this.photoMode ? 7.5 : inCinematicEase ? 2.6 : 10.5;
     const alphaRot = 1 - Math.exp(-rotDamp * clampedDt);
-    const alphaDist = 1 - Math.exp(-8.5 * clampedDt);
+    const alphaDist = 1 - Math.exp(-(inCinematicEase ? 2.8 : 8.5) * clampedDt);
     const alphaTarget = 1 - Math.exp(-(this.titleMode ? 4.0 : 8.5) * clampedDt);
 
     this.yaw += (this.targetYaw - this.yaw) * alphaRot;
@@ -402,9 +560,8 @@ export class CameraRig {
 
     const targetYOffset = this.titleMode
       ? 2.15
-      : isResting && this.vehicleMode === 'foot'
-        ? 1.2
-        : this.currentTpFocusY;
+      : (isResting && this.vehicleMode === 'foot' ? 1.2 : this.currentTpFocusY) +
+        (isResting && activePreset === 'seat' ? 0 : this.currentFocusYOffset);
     const desiredTarget = new THREE.Vector3(target.x, target.y + targetYOffset, target.z);
     if (this.titleMode) {
       desiredTarget.z -= 2.2;
@@ -565,6 +722,7 @@ export class CameraRig {
     if (this.pointerLocked) {
       this.isDragging = false;
       this.dragPointerId = null;
+      this.cinematicYielded = true;
     }
   }
 
@@ -592,6 +750,7 @@ export class CameraRig {
     this.dragPointerId = e.pointerId;
     this.lastPointerX = e.clientX;
     this.lastPointerY = e.clientY;
+    this.cinematicYielded = true;
   }
 
   private onPointerMove(e: PointerEvent): void {
@@ -623,6 +782,7 @@ export class CameraRig {
   private onWheel(e: WheelEvent): void {
     if (!this.inputEnabled || this.titleMode) return;
     e.preventDefault();
+    this.cinematicYielded = true;
 
     if (this.viewMode === 'first_person') {
       if (e.deltaY > 0) {

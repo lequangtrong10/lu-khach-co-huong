@@ -27,6 +27,10 @@ interface InternalEntry {
   maxX: number;
   minZ: number;
   maxZ: number;
+  cMinX: number;
+  cMaxX: number;
+  cMinZ: number;
+  cMaxZ: number;
   cosYaw: number;
   sinYaw: number;
   cellKeys: string[];
@@ -157,6 +161,10 @@ export class CollisionWorld {
       maxX,
       minZ,
       maxZ,
+      cMinX,
+      cMaxX,
+      cMinZ,
+      cMaxZ,
       cosYaw,
       sinYaw,
       cellKeys,
@@ -178,8 +186,110 @@ export class CollisionWorld {
     this.entries.set(stored.id, entry);
   }
 
+  /**
+   * Fast, leak-free update for dynamic circle colliders (e.g. roaming buffaloes).
+   * Only re-indexes spatial-hash buckets when the collider crosses cell boundaries.
+   */
+  updateCircle(
+    id: string,
+    x: number,
+    z: number,
+    radius: number,
+    tag?: string,
+    opts?: ColliderHeightOptions,
+  ): void {
+    const entry = this.entries.get(id);
+    if (!entry || entry.collider.kind !== 'circle') {
+      this.addCircle(id, x, z, radius, tag, opts);
+      return;
+    }
+
+    const r = Math.max(0.01, radius);
+    const c = entry.collider;
+    const tagUnchanged = tag === undefined || c.tag === tag;
+    const optsUnchanged =
+      opts === undefined ||
+      (c.jumpable === opts.jumpable && c.maxY === opts.maxY);
+
+    if (
+      Math.abs(c.x - x) < 1e-4 &&
+      Math.abs(c.z - z) < 1e-4 &&
+      Math.abs(c.radius - r) < 1e-4 &&
+      tagUnchanged &&
+      optsUnchanged
+    ) {
+      return;
+    }
+
+    c.x = x;
+    c.z = z;
+    c.radius = r;
+    if (tag !== undefined) c.tag = tag;
+    if (opts !== undefined) {
+      c.jumpable = opts.jumpable;
+      c.maxY = opts.maxY;
+    }
+
+    const minX = x - r;
+    const maxX = x + r;
+    const minZ = z - r;
+    const maxZ = z + r;
+    entry.minX = minX;
+    entry.maxX = maxX;
+    entry.minZ = minZ;
+    entry.maxZ = maxZ;
+
+    const cMinX = Math.floor(minX * this.invCellSize);
+    const cMaxX = Math.floor(maxX * this.invCellSize);
+    const cMinZ = Math.floor(minZ * this.invCellSize);
+    const cMaxZ = Math.floor(maxZ * this.invCellSize);
+
+    if (
+      cMinX === entry.cMinX &&
+      cMaxX === entry.cMaxX &&
+      cMinZ === entry.cMinZ &&
+      cMaxZ === entry.cMaxZ
+    ) {
+      return;
+    }
+
+    for (let i = 0; i < entry.cellKeys.length; i++) {
+      const key = entry.cellKeys[i];
+      const bucket = this.grid.get(key);
+      if (bucket) {
+        bucket.delete(entry);
+        if (bucket.size === 0) {
+          this.grid.delete(key);
+        }
+      }
+    }
+
+    entry.cellKeys.length = 0;
+    entry.cMinX = cMinX;
+    entry.cMaxX = cMaxX;
+    entry.cMinZ = cMinZ;
+    entry.cMaxZ = cMaxZ;
+
+    for (let cx = cMinX; cx <= cMaxX; cx++) {
+      for (let cz = cMinZ; cz <= cMaxZ; cz++) {
+        const key = cellKey(cx, cz);
+        entry.cellKeys.push(key);
+        let bucket = this.grid.get(key);
+        if (!bucket) {
+          bucket = new Set();
+          this.grid.set(key, bucket);
+        }
+        bucket.add(entry);
+      }
+    }
+  }
+
   getColliderById(id: string): ColliderDef | undefined {
     return this.entries.get(id)?.collider;
+  }
+
+  getGridBucketCount(): number {
+    return this.grid.size;
   }
 
   removeById(id: string): void {

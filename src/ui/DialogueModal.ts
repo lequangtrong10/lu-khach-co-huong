@@ -1,4 +1,9 @@
-import type { DialogueViewState, NpcId } from '../types';
+import {
+  getAffinityTier,
+  getAffinityTierLabelVi,
+  type DialogueViewState,
+  type NpcId,
+} from '../types';
 
 export interface DialogueModalCallbacks {
   onAdvance: () => void;
@@ -33,6 +38,7 @@ export class DialogueModal {
   readonly root: HTMLElement;
   private readonly crestEl: HTMLElement;
   private readonly nameEl: HTMLElement;
+  private readonly affinityEl: HTMLElement;
   private readonly roleEl: HTMLElement;
   private readonly textEl: HTMLElement;
   private readonly choicesEl: HTMLElement;
@@ -64,14 +70,23 @@ export class DialogueModal {
     const meta = document.createElement('div');
     meta.className = 'lk-dialogue-speaker-meta';
 
+    const nameRow = document.createElement('div');
+    nameRow.className = 'lk-dialogue-name-row';
+
     this.nameEl = document.createElement('div');
     this.nameEl.id = 'lk-dialogue-speaker-name';
     this.nameEl.className = 'lk-dialogue-name';
 
+    this.affinityEl = document.createElement('div');
+    this.affinityEl.className = 'lk-affinity-badge';
+    this.affinityEl.setAttribute('aria-label', 'Mức độ thân thiết');
+
+    nameRow.append(this.nameEl, this.affinityEl);
+
     this.roleEl = document.createElement('div');
     this.roleEl.className = 'lk-dialogue-role';
 
-    meta.append(this.nameEl, this.roleEl);
+    meta.append(nameRow, this.roleEl);
 
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
@@ -103,18 +118,53 @@ export class DialogueModal {
     return this.openState;
   }
 
-  open(view: DialogueViewState): void {
+  private lastAffinityScore = 0;
+
+  open(view: DialogueViewState, affinityScore?: number): void {
     this.openState = true;
+    if (typeof affinityScore === 'number') this.lastAffinityScore = affinityScore;
     this.root.classList.remove('lk-hidden');
     this.render(view);
   }
 
-  update(view: DialogueViewState): void {
+  update(view: DialogueViewState, affinityScore?: number): void {
+    if (typeof affinityScore === 'number') this.lastAffinityScore = affinityScore;
     if (!this.openState) {
-      this.open(view);
+      this.open(view, affinityScore);
       return;
     }
     this.render(view);
+  }
+
+  setAffinity(score: number): void {
+    this.lastAffinityScore = score;
+    if (this.openState && this.current) {
+      this.renderAffinityBadge(score);
+    }
+  }
+
+  private renderAffinityBadge(score: number): void {
+    const tier = getAffinityTier(score);
+    const label = getAffinityTierLabelVi(tier);
+    this.affinityEl.dataset.tier = String(tier);
+    this.affinityEl.className = `lk-affinity-badge is-tier-${tier}`;
+    this.affinityEl.title = `Tình cảm: ${label} (${Math.round(score)}/100)`;
+    this.affinityEl.innerHTML = '';
+
+    const pipsWrap = document.createElement('span');
+    pipsWrap.className = 'lk-affinity-pips';
+    pipsWrap.setAttribute('aria-hidden', 'true');
+    for (let i = 1; i <= 3; i++) {
+      const pip = document.createElement('span');
+      pip.className = i <= tier ? 'lk-affinity-pip is-filled' : 'lk-affinity-pip';
+      pip.textContent = i <= tier ? '♥' : '♡';
+      pipsWrap.appendChild(pip);
+    }
+
+    const txt = document.createElement('span');
+    txt.className = 'lk-affinity-label';
+    txt.textContent = label;
+    this.affinityEl.append(pipsWrap, txt);
   }
 
   close(): void {
@@ -128,6 +178,7 @@ export class DialogueModal {
     this.crestEl.textContent = getSpeakerInitial(view.speakerNameVi);
     this.crestEl.style.backgroundColor = NPC_CREST_COLORS[view.npcId] ?? '#286652';
     this.nameEl.textContent = view.speakerNameVi;
+    this.renderAffinityBadge(this.lastAffinityScore);
     this.roleEl.textContent = view.speakerTitleVi;
     this.roleEl.classList.toggle('lk-hidden', !view.speakerTitleVi);
     this.textEl.textContent = view.textVi;

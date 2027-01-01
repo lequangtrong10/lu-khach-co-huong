@@ -1,5 +1,10 @@
 import type { GameStateStore } from '../state/GameState';
-import type { AudioSettings, CalendarWeatherState, GameStateSnapshot } from '../types';
+import type {
+  AudioSettings,
+  CalendarWeatherState,
+  GameStateSnapshot,
+  QuestMarkerMode,
+} from '../types';
 
 export interface PauseSettingsCallbacks {
   onResume: () => void;
@@ -8,7 +13,18 @@ export interface PauseSettingsCallbacks {
   onImportSave: (rawJson: string) => void;
   onResetGame: () => void;
   onSetWeatherMood?: (partial: Partial<CalendarWeatherState>) => void;
+  onSetQuestMarkerMode?: (mode: QuestMarkerMode) => void;
 }
+
+const QUEST_MARKER_OPTIONS: ReadonlyArray<{
+  mode: QuestMarkerMode;
+  label: string;
+  sub: string;
+}> = [
+  { mode: 'tracked_only', label: 'Chỉ đang theo dõi', sub: 'Gọn gàng, gần 25m tự ẩn' },
+  { mode: 'all', label: 'Tất cả nhiệm vụ', sub: 'Hiện đủ mọi điểm dẫn đường' },
+  { mode: 'off', label: 'Tắt chỉ đường', sub: 'Thuần khám phá ngắm cảnh' },
+];
 
 const WEATHER_MOOD_PRESETS: ReadonlyArray<{
   id: string;
@@ -47,7 +63,9 @@ const CONTROL_ITEMS: ReadonlyArray<{ key: string; label: string; wide?: boolean 
   { key: 'Space', label: 'Nhảy' },
   { key: '1–5', label: 'Đổi phương tiện (Bộ/Ngựa/Xe/Đò/Thuyền)' },
   { key: 'B', label: 'Lên / xuống thuyền nhanh' },
+  { key: 'F', label: 'Câu cá (thả cần / kéo cá)' },
   { key: 'K', label: 'Ký họa phong cảnh' },
+  { key: 'H', label: 'Ẩn / hiện giao diện HUD' },
   { key: 'Ctrl', label: 'Khóa / mở chuột xoay tự do' },
   { key: 'V', label: 'Đổi góc nhìn thứ 1 / thứ 3' },
   { key: 'Q / Z', label: 'Xoay góc nhìn' },
@@ -71,6 +89,7 @@ export class PauseSettingsModal {
   private readonly pauseTimeCheckbox: HTMLInputElement;
   private readonly weatherAutoCheckbox: HTMLInputElement;
   private readonly moodButtons = new Map<string, HTMLButtonElement>();
+  private readonly markerModeButtons = new Map<QuestMarkerMode, HTMLButtonElement>();
   private readonly muteCheckbox: HTMLInputElement;
   private readonly sliderInputs = new Map<SliderKey, HTMLInputElement>();
   private readonly sliderValues = new Map<SliderKey, HTMLElement>();
@@ -230,7 +249,37 @@ export class PauseSettingsModal {
     }
     moodSec.append(moodTitle, moodGrid);
 
-    // 2. Audio Section
+    // 2. Quest Marker Mode Section
+    const markerSec = document.createElement('section');
+    markerSec.className = 'lk-settings-section';
+    const markerTitle = document.createElement('h3');
+    markerTitle.className = 'lk-section-title';
+    markerTitle.textContent = 'Chỉ đường nhiệm vụ';
+    const markerGrid = document.createElement('div');
+    markerGrid.className = 'lk-marker-mode-grid';
+    for (const opt of QUEST_MARKER_OPTIONS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'lk-time-btn lk-mood-btn';
+      btn.dataset.markerMode = opt.mode;
+      const lbl = document.createElement('strong');
+      lbl.textContent = opt.label;
+      const sub = document.createElement('span');
+      sub.textContent = opt.sub;
+      btn.append(lbl, sub);
+      btn.addEventListener('click', () => {
+        if (this.callbacks.onSetQuestMarkerMode) {
+          this.callbacks.onSetQuestMarkerMode(opt.mode);
+        } else {
+          this.store.setQuestMarkerMode(opt.mode);
+        }
+      });
+      this.markerModeButtons.set(opt.mode, btn);
+      markerGrid.appendChild(btn);
+    }
+    markerSec.append(markerTitle, markerGrid);
+
+    // 3. Audio Section
     const audioSec = document.createElement('section');
     audioSec.className = 'lk-settings-section';
     const audioTitle = document.createElement('h3');
@@ -401,7 +450,7 @@ export class PauseSettingsModal {
     }
     ctrlSec.append(ctrlTitle, ctrlGrid);
 
-    body.append(timeSec, moodSec, audioSec, saveSec, ctrlSec);
+    body.append(timeSec, moodSec, markerSec, audioSec, saveSec, ctrlSec);
     panel.append(header, body);
     this.root.appendChild(panel);
   }
@@ -435,6 +484,10 @@ export class PauseSettingsModal {
           : snapshot.weather;
     for (const [id, btn] of this.moodButtons.entries()) {
       btn.classList.toggle('is-active', id === activeMood);
+    }
+    for (const [mode, btn] of this.markerModeButtons.entries()) {
+      btn.classList.toggle('is-active', mode === snapshot.questMarkerMode);
+      btn.setAttribute('aria-pressed', String(mode === snapshot.questMarkerMode));
     }
     this.muteCheckbox.checked = snapshot.audio.muted;
     for (const item of AUDIO_SLIDERS) {

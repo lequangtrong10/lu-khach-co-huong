@@ -3,6 +3,7 @@ import { pickChatterScript, type SelectedChatter } from '../data/npcChatter';
 import { NPCS, NPC_MAP } from '../data/npcs';
 import { QUESTS } from '../data/quests';
 import type { GameStateStore } from '../state/GameState';
+import { isNpcHealed } from '../systems/LifestyleSystems';
 import type { QuestSystem } from '../systems/QuestSystem';
 import type {
   FestivalKind,
@@ -21,10 +22,14 @@ import type {
 } from '../types';
 import { CollisionWorld } from '../world/CollisionWorld';
 import {
+  MARKET_MERCHANT_POS,
   ROADS,
   STATIC_COLLIDERS,
   buildStaticBaseColliders,
   clampToPlayableWorld,
+  getInteriorBounds,
+  getNightHomeForLandmark,
+  getShelterForLandmark,
   getWalkableHeight,
 } from '../world/TerrainHeight';
 
@@ -201,6 +206,123 @@ export interface ActiveConversationInfo {
 export interface SocialEnvContext {
   festival?: FestivalKind;
   weather?: WeatherKind;
+  hour?: number;
+}
+
+export type NpcShelterMode = 'normal' | 'shelter' | 'night_home';
+
+function hashNpcId(id: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) {
+    h ^= id.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0) / 4294967295;
+}
+
+function computeSpreadTarget(base: Vec3, npcId: string): { x: number; z: number } {
+  const angle = hashNpcId(npcId) * Math.PI * 2;
+  const radius = 0.85 + (hashNpcId(`${npcId}_r`) * 1.15);
+  return {
+    x: base.x + Math.cos(angle) * radius,
+    z: base.z + Math.sin(angle) * radius,
+  };
+}
+
+function getDoorExitPoint(spec: {
+  center: Vec3;
+  halfW: number;
+  halfD: number;
+  doorSide: 'south' | 'north' | 'east' | 'west';
+}): { x: number; z: number } {
+  const m = 2.0;
+  if (spec.doorSide === 'south') return { x: spec.center.x, z: spec.center.z + spec.halfD + m };
+  if (spec.doorSide === 'north') return { x: spec.center.x, z: spec.center.z - spec.halfD - m };
+  if (spec.doorSide === 'east') return { x: spec.center.x + spec.halfW + m, z: spec.center.z };
+  return { x: spec.center.x - spec.halfW - m, z: spec.center.z };
+}
+
+function getShelterDoorWaypoint(
+  interiorId: string | undefined,
+  agentPos: Vec3,
+  finalTarget: { x: number; z: number },
+): { x: number; z: number } {
+  const interiors = getInteriorBounds();
+
+  // First, if currently inside (or still inside the doorway threshold of) a DIFFERENT
+  // interior building, finish exiting straight out through its doorway before turning!
+  for (let i = 0; i < interiors.length; i++) {
+    const spec = interiors[i];
+    if (spec.id === interiorId) continue;
+    const padX = spec.doorSide === 'east' || spec.doorSide === 'west' ? 1.5 : 0.4;
+    const padZ = spec.doorSide === 'south' || spec.doorSide === 'north' ? 1.5 : 0.4;
+    if (
+      Math.abs(agentPos.x - spec.center.x) <= spec.halfW + padX &&
+      Math.abs(agentPos.z - spec.center.z) <= spec.halfD + padZ
+    ) {
+      return getDoorExitPoint(spec);
+    }
+  }
+
+  if (!interiorId) return finalTarget;
+  const spec = interiors.find((b) => b.id === interiorId);
+  if (!spec) return finalTarget;
+
+  // Already inside the building footprint — walk straight to interior spot.
+  const insideX = Math.abs(agentPos.x - spec.center.x) <= spec.halfW - 0.5;
+  const insideZ = Math.abs(agentPos.z - spec.center.z) <= spec.halfD - 0.5;
+  if (insideX && insideZ) return finalTarget;
+
+  const doorMargin = 2.0;
+  const cornerMargin = 1.6;
+  const halfLane = spec.doorWidth * 0.34;
+  const sideX =
+    agentPos.x < spec.center.x
+      ? spec.center.x - spec.halfW - cornerMargin
+      : spec.center.x + spec.halfW + cornerMargin;
+  const sideZ =
+    agentPos.z < spec.center.z
+      ? spec.center.z - spec.halfD - cornerMargin
+      : spec.center.z + spec.halfD + cornerMargin;
+
+  if (spec.doorSide === 'south') {
+    const frontZ = spec.center.z + spec.halfD + doorMargin;
+    if (agentPos.z < spec.center.z + spec.halfD + 0.8 && Math.abs(agentPos.x - spec.center.x) > halfLane) {
+      return { x: sideX, z: frontZ };
+    }
+    if (Math.abs(agentPos.x - spec.center.x) > halfLane) {
+      return { x: spec.center.x, z: frontZ };
+    }
+    return finalTarget;
+  }
+  if (spec.doorSide === 'north') {
+    const frontZ = spec.center.z - spec.halfD - doorMargin;
+    if (agentPos.z > spec.center.z - spec.halfD - 0.8 && Math.abs(agentPos.x - spec.center.x) > halfLane) {
+      return { x: sideX, z: frontZ };
+    }
+    if (Math.abs(agentPos.x - spec.center.x) > halfLane) {
+      return { x: spec.center.x, z: frontZ };
+    }
+    return finalTarget;
+  }
+  if (spec.doorSide === 'east') {
+    const frontX = spec.center.x + spec.halfW + doorMargin;
+    if (agentPos.x < spec.center.x + spec.halfW + 0.8 && Math.abs(agentPos.z - spec.center.z) > halfLane) {
+      return { x: frontX, z: sideZ };
+    }
+    if (Math.abs(agentPos.z - spec.center.z) > halfLane) {
+      return { x: frontX, z: spec.center.z };
+    }
+    return finalTarget;
+  }
+  const frontX = spec.center.x - spec.halfW - doorMargin;
+  if (agentPos.x > spec.center.x - spec.halfW - 0.8 && Math.abs(agentPos.z - spec.center.z) > halfLane) {
+    return { x: frontX, z: sideZ };
+  }
+  if (Math.abs(agentPos.z - spec.center.z) > halfLane) {
+    return { x: frontX, z: spec.center.z };
+  }
+  return finalTarget;
 }
 
 interface InternalNpcAgent {
@@ -210,6 +332,9 @@ interface InternalNpcAgent {
   yaw: number;
   targetYaw: number;
   state: NpcBehaviorState;
+  shelterMode: NpcShelterMode;
+  shelterTarget: { x: number; z: number } | null;
+  shelterInteriorId: string | undefined;
   patrolIndex: number;
   idleTimer: number;
   waveTimer: number;
@@ -345,6 +470,9 @@ export class NpcSocialBrain {
         yaw: faceYaw,
         targetYaw: faceYaw,
         state: def.isTraveler && waypoints.length > 1 ? 'patrol' : 'idle',
+        shelterMode: 'normal',
+        shelterTarget: null,
+        shelterInteriorId: undefined,
         patrolIndex,
         idleTimer:
           def.id === 'bac_nam' || def.id === 'co_may'
@@ -526,8 +654,67 @@ export class NpcSocialBrain {
     // O(n) neighbor pairing using 2D Spatial Hash Grid (cellSize = 14m)
     this.tryPairNearbyNpcs(phase, envContext);
 
-    // Update individual NPC locomotion & idle timers
+    const isRainOrFlood = envContext?.weather === 'rain' || envContext?.weather === 'flood';
+    const hour = envContext?.hour;
+    const isLateNight =
+      hour !== undefined ? hour >= 22 || hour < 5 : phase === 'night' && false;
+
+    // Update individual NPC locomotion, rain shelter, night home & idle timers
     for (const agent of this.agents.values()) {
+      const canSeekShelter = !agent.def.isStoryNpc && !agent.def.isTraveler;
+      const desiredShelter: NpcShelterMode = !canSeekShelter
+        ? 'normal'
+        : isRainOrFlood
+          ? 'shelter'
+          : isLateNight
+            ? 'night_home'
+            : 'normal';
+
+      if (desiredShelter !== agent.shelterMode) {
+        agent.shelterMode = desiredShelter;
+        if (desiredShelter === 'shelter') {
+          const shelter = getShelterForLandmark(agent.def.homeLandmark);
+          agent.shelterTarget = computeSpreadTarget(shelter.position, agent.def.id);
+          agent.shelterInteriorId = shelter.interiorId;
+        } else if (desiredShelter === 'night_home') {
+          const nightHome = getNightHomeForLandmark(agent.def.homeLandmark);
+          agent.shelterTarget = computeSpreadTarget(nightHome.position, agent.def.id);
+          agent.shelterInteriorId = nightHome.interiorId;
+        } else {
+          agent.shelterTarget = null;
+          agent.shelterInteriorId = undefined;
+        }
+      }
+
+      if (
+        agent.shelterMode !== 'normal' &&
+        agent.shelterTarget &&
+        agent.state !== 'talking_player' &&
+        agent.state !== 'talking' &&
+        agent.state !== 'seek_chat'
+      ) {
+        const steerTarget = getShelterDoorWaypoint(
+          agent.shelterInteriorId,
+          agent.position,
+          agent.shelterTarget,
+        );
+        const arrived = this.moveAgentToward(
+          agent,
+          steerTarget.x,
+          steerTarget.z,
+          safeDt,
+          collisionWorld,
+          extraColliders,
+          1.15,
+        );
+        const atFinal =
+          arrived && steerTarget.x === agent.shelterTarget.x && steerTarget.z === agent.shelterTarget.z;
+        agent.state = atFinal ? 'idle' : 'patrol';
+        agent.yaw = lerpAngle(agent.yaw, agent.targetYaw, safeDt * 6.5);
+        agent.position.y = getWalkableHeight(agent.position.x, agent.position.z);
+        continue;
+      }
+
       switch (agent.state) {
         case 'idle': {
           agent.idleTimer -= safeDt;
@@ -680,6 +867,7 @@ export class NpcSocialBrain {
     for (const agent of this.agents.values()) {
       if (
         (agent.state === 'idle' || agent.state === 'patrol') &&
+        agent.shelterMode === 'normal' &&
         agent.selfCooldown <= 0
       ) {
         free.push(agent);
@@ -966,6 +1154,10 @@ export class NpcSocialBrain {
     return this.agents.get(id)?.state ?? null;
   }
 
+  getNpcShelterMode(id: NpcId): NpcShelterMode {
+    return this.agents.get(id)?.shelterMode ?? 'normal';
+  }
+
   getNpcWalkMetrics(id: NpcId): { walkPhase: number; isMoving: boolean } {
     const a = this.agents.get(id);
     return a
@@ -1090,11 +1282,13 @@ interface NpcVisualRig {
   pinwheel?: THREE.Group;
   indicatorSprite: THREE.Sprite;
   indicatorBaseY: number;
-  currentBadge: 'none' | 'available' | 'ready' | 'chat';
+  currentBadge: 'none' | 'available' | 'ready' | 'chat' | 'sick';
 }
 
+export const MARKET_MERCHANT_ID = 'thuong_nhan_bi_an';
+
 // ---------------------------------------------------------------------------
-// 3D Stylized Vietnamese NPC Manager (105 NPCs, shared pools, full LODs)
+// 3D Stylized Vietnamese NPC Manager (105 NPCs + market-day merchant, full LODs)
 // ---------------------------------------------------------------------------
 
 export class NpcManager {
@@ -1105,9 +1299,15 @@ export class NpcManager {
   private readonly rigs = new Map<NpcId, NpcVisualRig>();
   private readonly geoPool = new Map<string, THREE.BufferGeometry>();
   private readonly matPool = new Map<string, THREE.Material>();
-  private readonly badgeTextures: Record<'available' | 'ready' | 'chat', THREE.CanvasTexture>;
+  private readonly badgeTextures: Record<
+    'available' | 'ready' | 'chat' | 'sick' | 'merchant',
+    THREE.CanvasTexture
+  >;
   private readonly unsubs: Array<() => void> = [];
   private animFrameCounter = 0;
+  private merchantRoot: THREE.Group | null = null;
+  private merchantBadgeSprite: THREE.Sprite | null = null;
+  private merchantVisible = false;
 
   constructor(
     scene: THREE.Scene,
@@ -1123,6 +1323,8 @@ export class NpcManager {
       available: createBadgeTexture('!', '#e8a838', '#2a1a06'),
       ready: createBadgeTexture('?', '#38a87e', '#f7fff8'),
       chat: createBadgeTexture('···', '#fff1d6', '#5a4326'),
+      sick: createBadgeTexture('✚', '#f7efe1', '#c85a44'),
+      merchant: createBadgeTexture('★', '#e8b84a', '#2a1a06'),
     };
 
     const bus = this.store.getEventBus();
@@ -1140,9 +1342,16 @@ export class NpcManager {
     );
 
     this.buildAllNpcMeshes();
+    this.buildMarketMerchant();
+    this.setMarketMerchantVisible(this.store.getSnapshot().isMarketMerchantActive);
     this.syncFromState();
 
-    this.unsubs.push(bus.on('quest:updated', () => this.refreshIndicators()));
+    this.unsubs.push(
+      bus.on('quest:updated', () => this.refreshIndicators()),
+      bus.on('calendar:changed', () => {
+        this.setMarketMerchantVisible(this.store.getSnapshot().isMarketMerchantActive);
+      }),
+    );
   }
 
   private getGeo<T extends THREE.BufferGeometry>(key: string, create: () => T): T {
@@ -1560,6 +1769,103 @@ export class NpcManager {
     }
   }
 
+  private buildMarketMerchant(): void {
+    const root = new THREE.Group();
+    root.name = `npc_${MARKET_MERCHANT_ID}`;
+
+    const cloakMat = this.getStdMat('#2b2f5c', 0.72, 0.08);
+    const trimMat = this.getStdMat('#e0b354', 0.55, 0.25);
+    const skinMat = this.getStdMat('#e6c0a2', 0.78, 0);
+    const hatMat = this.getStdMat('#2b4a42', 0.68, 0.08, true);
+    const lanternMat = this.getStdMat('#7ef2c8', 0.4, 0, false, '#2dd4bf', 1.1);
+    const woodMat = this.getStdMat('#6b4423', 0.82, 0);
+
+    const skirt = new THREE.Mesh(
+      this.getGeo('skirt', () => new THREE.CylinderGeometry(0.24, 0.37, 0.92, 10)),
+      cloakMat,
+    );
+    skirt.position.y = 0.46;
+    root.add(skirt);
+
+    const torso = new THREE.Mesh(
+      this.getGeo('torso', () => new THREE.CylinderGeometry(0.22, 0.26, 0.54, 10)),
+      cloakMat,
+    );
+    torso.position.y = 1.08;
+    root.add(torso);
+
+    const sash = new THREE.Mesh(
+      this.getGeo('sash', () => new THREE.TorusGeometry(0.245, 0.042, 6, 14)),
+      trimMat,
+    );
+    sash.rotation.x = Math.PI * 0.5;
+    sash.position.y = 0.88;
+    root.add(sash);
+
+    const head = new THREE.Mesh(
+      this.getGeo('head', () => new THREE.SphereGeometry(0.24, 12, 10)),
+      skinMat,
+    );
+    head.position.y = 1.56;
+    root.add(head);
+
+    const hat = new THREE.Mesh(
+      this.getGeo('non_la', () => new THREE.ConeGeometry(0.46, 0.28, 14, 1, true)),
+      hatMat,
+    );
+    hat.position.y = 1.79;
+    root.add(hat);
+
+    const pole = new THREE.Mesh(
+      this.getGeo('long_stick', () => new THREE.CylinderGeometry(0.014, 0.014, 0.55, 5)),
+      woodMat,
+    );
+    pole.position.set(0.32, 1.32, 0.24);
+    pole.rotation.x = 0.65;
+    root.add(pole);
+
+    const jadeLantern = new THREE.Mesh(
+      this.getGeo('lantern', () => new THREE.SphereGeometry(0.11, 8, 7)),
+      lanternMat,
+    );
+    jadeLantern.position.set(0.32, 1.15, 0.44);
+    root.add(jadeLantern);
+
+    const badgeMat = new THREE.SpriteMaterial({
+      map: this.badgeTextures.merchant,
+      transparent: true,
+      depthTest: false,
+    });
+    const badge = new THREE.Sprite(badgeMat);
+    badge.position.set(0, 2.48, 0);
+    badge.scale.set(0.56, 0.56, 1);
+    root.add(badge);
+
+    root.position.set(
+      MARKET_MERCHANT_POS.x,
+      MARKET_MERCHANT_POS.y,
+      MARKET_MERCHANT_POS.z,
+    );
+    root.rotation.y = -0.65;
+    root.visible = false;
+    this.scene.add(root);
+
+    this.merchantRoot = root;
+    this.merchantBadgeSprite = badge;
+  }
+
+  /** Shows or hides the mysterious rare-goods merchant at `MARKET_MERCHANT_POS`. */
+  setMarketMerchantVisible(visible: boolean): void {
+    this.merchantVisible = visible;
+    if (this.merchantRoot) {
+      this.merchantRoot.visible = visible;
+    }
+  }
+
+  isMarketMerchantVisible(): boolean {
+    return this.merchantVisible;
+  }
+
   private refreshIndicators(): void {
     const snap = this.store.getSnapshot();
 
@@ -1568,7 +1874,7 @@ export class NpcManager {
       if (!rig) continue;
 
       const npcState = this.brain.getNpcState(def.id);
-      let badge: 'none' | 'available' | 'ready' | 'chat' = 'none';
+      let badge: 'none' | 'available' | 'ready' | 'chat' | 'sick' = 'none';
 
       const hasReady = QUESTS.some(
         (q) => q.giverNpcId === def.id && snap.quests[q.id]?.status === 'ready',
@@ -1584,6 +1890,8 @@ export class NpcManager {
         );
         if (hasAvail) {
           badge = 'available';
+        } else if (def.isSick && !isNpcHealed(this.store, def.id)) {
+          badge = 'sick';
         } else if (npcState === 'talking') {
           badge = 'chat';
         }
@@ -1615,8 +1923,13 @@ export class NpcManager {
     this.brain.step(dt, elapsedSec, playerPos, timeState.phase, collisionOrExtras, {
       festival: cal.festival,
       weather: cal.weather,
+      hour: timeState.hour,
     });
     this.refreshIndicators();
+
+    if (this.merchantRoot && this.merchantVisible && this.merchantBadgeSprite) {
+      this.merchantBadgeSprite.position.y = 2.48 + Math.sin(elapsedSec * 2.6) * 0.08;
+    }
 
     for (let i = 0; i < NPCS.length; i++) {
       const def = NPCS[i];
@@ -1674,12 +1987,64 @@ export class NpcManager {
         rig.rightArm.rotation.x = -2.35;
         rig.rightArm.rotation.z = Math.sin(elapsedSec * 10.0) * 0.32;
       } else {
-        const breath = Math.sin(elapsedSec * 1.6 + def.homePos.x * 0.5) * 0.014;
-        rig.bodyPivot.position.y = breath;
-        rig.leftArm.rotation.x = Math.sin(elapsedSec * 0.9) * 0.04;
-        rig.rightArm.rotation.x = -0.12;
-        rig.rightArm.rotation.z = 0;
-        rig.headGroup.rotation.x = Math.sin(elapsedSec * 0.8 + def.homePos.z) * 0.03;
+        const phaseOff = def.homePos.x * 0.5 + def.homePos.z * 0.3;
+        const shelterMode = this.brain.getNpcShelterMode(def.id);
+        const pose = shelterMode === 'normal' ? def.workPose : undefined;
+
+        if (pose === 'row') {
+          rig.bodyPivot.position.y = Math.sin(elapsedSec * 1.9 + phaseOff) * 0.025;
+          rig.bodyPivot.rotation.x = Math.sin(elapsedSec * 1.9 + phaseOff) * 0.08;
+          rig.leftArm.rotation.x = -0.55 + Math.sin(elapsedSec * 1.9 + phaseOff) * 0.48;
+          rig.rightArm.rotation.x = -0.55 + Math.sin(elapsedSec * 1.9 + phaseOff) * 0.48;
+          rig.rightArm.rotation.z = 0;
+          rig.headGroup.rotation.x = 0.04;
+        } else if (pose === 'sell') {
+          rig.bodyPivot.position.y = Math.sin(elapsedSec * 1.8 + phaseOff) * 0.016;
+          rig.bodyPivot.rotation.x = 0;
+          rig.leftArm.rotation.x = -0.25 + Math.sin(elapsedSec * 2.4 + phaseOff) * 0.16;
+          rig.rightArm.rotation.x = -0.45 + Math.cos(elapsedSec * 2.2 + phaseOff) * 0.24;
+          rig.rightArm.rotation.z = Math.sin(elapsedSec * 1.6 + phaseOff) * 0.14;
+          rig.headGroup.rotation.x = Math.sin(elapsedSec * 1.2 + phaseOff) * 0.04;
+        } else if (pose === 'pound') {
+          const strike = Math.sin(elapsedSec * 3.2 + phaseOff);
+          rig.bodyPivot.position.y = Math.max(0, strike) * 0.025;
+          rig.bodyPivot.rotation.x = Math.max(0, -strike) * 0.06;
+          rig.leftArm.rotation.x = -0.35 + strike * 0.28;
+          rig.rightArm.rotation.x = -0.65 - strike * 0.35;
+          rig.rightArm.rotation.z = 0;
+          rig.headGroup.rotation.x = 0.1;
+        } else if (pose === 'sweep') {
+          const sway = Math.sin(elapsedSec * 1.65 + phaseOff);
+          rig.bodyPivot.position.y = Math.abs(sway) * 0.018;
+          rig.bodyPivot.rotation.x = 0.08;
+          rig.leftArm.rotation.x = -0.38;
+          rig.rightArm.rotation.x = -0.45;
+          rig.rightArm.rotation.z = sway * 0.32;
+          rig.headGroup.rotation.x = 0.12;
+        } else if (pose === 'pray') {
+          rig.bodyPivot.position.y = Math.sin(elapsedSec * 1.2 + phaseOff) * 0.012;
+          rig.bodyPivot.rotation.x = 0.06 + Math.sin(elapsedSec * 1.2 + phaseOff) * 0.05;
+          rig.leftArm.rotation.x = -0.88;
+          rig.rightArm.rotation.x = -0.88;
+          rig.rightArm.rotation.z = -0.22;
+          rig.headGroup.rotation.x = 0.14;
+        } else if (pose === 'tea') {
+          const pour = Math.sin(elapsedSec * 1.4 + phaseOff);
+          rig.bodyPivot.position.y = Math.sin(elapsedSec * 1.5 + phaseOff) * 0.014;
+          rig.bodyPivot.rotation.x = 0;
+          rig.leftArm.rotation.x = -0.22;
+          rig.rightArm.rotation.x = -0.62 + pour * 0.12;
+          rig.rightArm.rotation.z = -0.14 + pour * 0.08;
+          rig.headGroup.rotation.x = 0.05;
+        } else {
+          rig.bodyPivot.rotation.x = 0;
+          const breath = Math.sin(elapsedSec * 1.6 + def.homePos.x * 0.5) * 0.014;
+          rig.bodyPivot.position.y = breath;
+          rig.leftArm.rotation.x = Math.sin(elapsedSec * 0.9) * 0.04;
+          rig.rightArm.rotation.x = -0.12;
+          rig.rightArm.rotation.z = 0;
+          rig.headGroup.rotation.x = Math.sin(elapsedSec * 0.8 + def.homePos.z) * 0.03;
+        }
       }
 
       if (rig.pinwheel) {
@@ -1717,13 +2082,32 @@ export class NpcManager {
     for (const def of NPCS) {
       const pos = this.brain.getNpcPosition(def.id);
       if (!pos) continue;
+      const needsRemedy = Boolean(def.isSick && !isNpcHealed(this.store, def.id));
       out.push({
         id: def.id,
         kind: 'npc',
         labelVi: def.nameVi,
-        subLabelVi: def.titleVi,
+        subLabelVi: needsRemedy
+          ? 'Ho / mệt nhẹ · [E] Bốc thuốc (1 thảo dược)'
+          : def.titleVi,
         position: { x: pos.x, y: pos.y + 1.2, z: pos.z },
         maxDist: 4.2,
+        available: true,
+      });
+    }
+
+    if (this.merchantVisible) {
+      out.push({
+        id: MARKET_MERCHANT_ID,
+        kind: 'trade',
+        labelVi: 'Thương Nhân Bí Ẩn',
+        subLabelVi: 'Kỳ vật phiên chợ & đêm Rằm',
+        position: {
+          x: MARKET_MERCHANT_POS.x,
+          y: MARKET_MERCHANT_POS.y + 1.2,
+          z: MARKET_MERCHANT_POS.z,
+        },
+        maxDist: 4.6,
         available: true,
       });
     }
@@ -1788,8 +2172,17 @@ export class NpcManager {
     for (const m of this.matPool.values()) m.dispose();
     this.matPool.clear();
 
+    if (this.merchantRoot) {
+      this.merchantBadgeSprite?.material.dispose();
+      this.scene.remove(this.merchantRoot);
+      this.merchantRoot = null;
+      this.merchantBadgeSprite = null;
+    }
+
     this.badgeTextures.available.dispose();
     this.badgeTextures.ready.dispose();
     this.badgeTextures.chat.dispose();
+    this.badgeTextures.sick.dispose();
+    this.badgeTextures.merchant.dispose();
   }
 }

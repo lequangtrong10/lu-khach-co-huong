@@ -26,6 +26,15 @@ import {
 
 const STORY_NPC_SET = new Set<string>(STORY_NPC_IDS);
 
+// Radial offsets for dense landmark clusters so plates never touch on the 512px map
+const LANDMARK_LABEL_OFFSETS: Readonly<Record<string, { dx: number; dy: number }>> = {
+  dinh_lang_co: { dx: -30, dy: -22 },
+  lang_an_yen: { dx: -4, dy: 9 },
+  cau_da_reu: { dx: 36, dy: -6 },
+  chua_cau_hoi_an: { dx: -26, dy: -20 },
+  thuong_cang_hoi_an: { dx: 24, dy: 8 },
+};
+
 export interface WorldMapCallbacks {
   onClose: () => void;
 }
@@ -730,28 +739,31 @@ export class WorldMapModal {
       ctx.strokeRect(-r * 0.7, -r * 0.7, r * 1.4, r * 1.4);
       ctx.restore();
 
-      // Compact label plates so 24 landmarks remain legible
+      // Compact label plates so 24 landmarks remain legible (with radial offsets on dense clusters)
       const showLabel = hovered || discovered;
       if (showLabel) {
         const raw = lm.nameVi;
         const shortName = !hovered && raw.length > 15 ? `${raw.slice(0, 14)}…` : raw;
+        const offset = LANDMARK_LABEL_OFFSETS[lm.id] ?? { dx: 0, dy: 7 };
         ctx.font = hovered
           ? '700 10.5px "Segoe UI", Arial, sans-serif'
           : '600 8.5px "Segoe UI", Arial, sans-serif';
         const w = ctx.measureText(shortName).width + 6;
-        const ly = p.cy + 7;
+        const lx = Math.max(w * 0.5 + 4, Math.min(size - w * 0.5 - 4, p.cx + offset.dx));
+        const ly = Math.max(12, Math.min(size - 16, p.cy + offset.dy));
         ctx.fillStyle = hovered ? 'rgba(18, 24, 21, 0.94)' : 'rgba(20, 26, 22, 0.72)';
         ctx.beginPath();
-        ctx.roundRect(p.cx - w * 0.5, ly - 1, w, hovered ? 14 : 11.5, 3);
+        ctx.roundRect(lx - w * 0.5, ly - 1, w, hovered ? 14 : 11.5, 3);
         ctx.fill();
         ctx.fillStyle = hovered ? '#ffe394' : '#f6eedc';
-        ctx.fillText(shortName, p.cx, ly + (hovered ? 1.5 : 0.8));
+        ctx.fillText(shortName, lx, ly + (hovered ? 1.5 : 0.8));
       }
     }
     ctx.restore();
 
-    // Draw pulsing bright gold-amber Quest Objective Markers on top
-    for (const marker of this.lastGuideMarkers) {
+    // Draw pulsing bright gold-amber Quest Objective Markers on top (hidden when mode is 'off')
+    const markersToDraw = snapshot.questMarkerMode === 'off' ? [] : this.lastGuideMarkers;
+    for (const marker of markersToDraw) {
       const p = worldToCanvas(marker.position.x, marker.position.z, size);
       const hovered = this.hoveredMarkerId === marker.id;
       const turnIn = Boolean(marker.isTurnIn);

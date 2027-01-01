@@ -171,6 +171,11 @@ export interface NpcDef {
   patrolRadius?: number;
   isTraveler?: boolean;
   travelRoute?: LandmarkId[];
+  // Expansion 3.5: Thổi Hồn
+  favoriteDishes?: RecipeId[];
+  likedGoods?: TradeGoodId[];
+  isSick?: boolean;
+  workPose?: 'row' | 'sell' | 'pound' | 'sweep' | 'pray' | 'tea';
 }
 
 export interface NpcRuntimeSnapshot {
@@ -401,8 +406,174 @@ export type ActivityModalKind =
   | 'cook'
   | 'fortune'
   | 'dice'
+  | 'bau_cua'
   | 'swing'
   | 'lantern_wish';
+
+// ---------------------------------------------------------------------------
+// Expansion 3.5: Thổi Hồn domain types
+// ---------------------------------------------------------------------------
+
+export type IngredientId =
+  | 'hoa_sen'
+  | 'thao_duoc'
+  | 'chuong_gio'
+  | 'go_khac'
+  | 'ca'
+  | 'duong_phen'
+  | 'nuoc_mam'
+  | 'tra_thai_nguyen';
+
+export const ALL_INGREDIENT_IDS: readonly IngredientId[] = [
+  'hoa_sen',
+  'thao_duoc',
+  'chuong_gio',
+  'go_khac',
+  'ca',
+  'duong_phen',
+  'nuoc_mam',
+  'tra_thai_nguyen',
+] as const;
+
+export type BauCuaFace = 'bau' | 'cua' | 'tom' | 'ca' | 'ga' | 'nai';
+
+export const ALL_BAU_CUA_FACES: readonly BauCuaFace[] = [
+  'bau',
+  'cua',
+  'tom',
+  'ca',
+  'ga',
+  'nai',
+] as const;
+
+export type AffinityTier = 1 | 2 | 3; // 0-32: Xa lạ (1), 33-65: Quen biết (2), 66+: Thân thiết (3)
+
+export function getAffinityTier(score: number): AffinityTier {
+  if (score >= 66) return 3;
+  if (score >= 33) return 2;
+  return 1;
+}
+
+export function getAffinityTierLabelVi(tier: AffinityTier): string {
+  if (tier === 3) return 'Thân thiết';
+  if (tier === 2) return 'Quen biết';
+  return 'Xa lạ';
+}
+
+export interface RumorEntry {
+  id: string;
+  sourceNpcName: string;
+  region: RegionZone;
+  textVi: string;
+  createdAt: number;
+}
+
+export interface SecretStoryEntry {
+  id: string;
+  npcId: NpcId;
+  npcNameVi: string;
+  titleVi: string;
+  textVi: string;
+  unlockedAt: number;
+}
+
+export type PlayerActionKind =
+  | 'pick'
+  | 'pray'
+  | 'strike'
+  | 'sketch'
+  | 'pet'
+  | 'cook'
+  | 'fish_cast'
+  | 'fish_reel'
+  | 'wave'
+  | 'scatter_rice';
+
+export type FishingState =
+  | 'idle'
+  | 'casting'
+  | 'waiting'
+  | 'bite'
+  | 'caught'
+  | 'missed';
+
+export type RoadEventKind =
+  | 'firefly_shrine'
+  | 'rain_shelter'
+  | 'traveler_swap'
+  | 'peddler_rumor'
+  | 'lost_item';
+
+export interface RoadEventChoice {
+  id: string;
+  labelVi: string;
+}
+
+export interface RoadEventState {
+  id: string;
+  kind: RoadEventKind;
+  titleVi: string;
+  textVi: string;
+  speakerNameVi?: string;
+  targetPos?: Vec3;
+  choices: RoadEventChoice[];
+  expiresAt: number;
+}
+
+export type QuestMarkerMode = 'tracked_only' | 'all' | 'off';
+
+export const ALL_QUEST_MARKER_MODES: readonly QuestMarkerMode[] = [
+  'tracked_only',
+  'all',
+  'off',
+] as const;
+
+export type StaminaBuffState = {
+  labelVi: string;
+  regenMultiplier: number;
+  remainingSec: number;
+} | null;
+
+export interface FishingSpotDef {
+  id: string;
+  landmarkId: LandmarkId;
+  labelVi: string;
+  position: Vec3;
+  waterTargetPos: Vec3;
+  facingYaw: number;
+  region: RegionZone;
+}
+
+export interface PerformanceStageDef {
+  id: string;
+  landmarkId: LandmarkId;
+  labelVi: string;
+  instrumentVi: string;
+  musicStyle: RegionalMusicStyle;
+  position: Vec3;
+  facingYaw: number;
+  region: RegionZone;
+}
+
+export interface ShelterPointDef {
+  id: string;
+  landmarkId: LandmarkId;
+  region: RegionZone;
+  labelVi: string;
+  position: Vec3;
+  interiorId?: string;
+}
+
+export interface PricedTradeGood {
+  id: TradeGoodId;
+  nameVi: string;
+  originRegion: RegionZone;
+  buyPrice: number; // FINAL charged price (incl. market day / the_bai / luck!)
+  sellPrice: number; // FINAL payout price (incl. market day / the_bai / luck!)
+  owned: number;
+  descriptionVi: string;
+  isRare?: boolean;
+}
 
 export interface CalendarWeatherState {
   lunarDay: number;
@@ -432,6 +603,8 @@ export interface SketchEntry {
   titleVi: string;
   sketchedAt: number;
   poemVi: string;
+  sketchId?: string;
+  hasImage?: boolean;
 }
 
 export interface CaDaoEntry {
@@ -524,7 +697,12 @@ export type InteractableKind =
   | 'dock'
   | 'relic'
   | 'tea_table'
-  | 'spirit_shrine';
+  | 'spirit_shrine'
+  | 'pet_buffalo'
+  | 'scatter_rice'
+  | 'fishing_spot'
+  | 'performance_stage'
+  | 'remedy';
 
 export interface InteractableTarget {
   id: string;
@@ -589,7 +767,15 @@ export type AudioCueName =
   | 'fortune_shake'
   | 'swing_whoosh'
   | 'sketch_pencil'
-  | 'swim_splash';
+  | 'swim_splash'
+  | 'fish_cast'
+  | 'fish_bite'
+  | 'fish_catch'
+  | 'buffalo_moo'
+  | 'chicken_cluck'
+  | 'stork_flap'
+  | 'fire_crackle'
+  | 'sketch_done';
 
 export type TimeOfDayPhase = 'dawn' | 'day' | 'dusk' | 'night';
 
@@ -758,7 +944,24 @@ export interface SaveDataV3 {
   relicsFoundCount: number;
 }
 
-export type SaveData = SaveDataV3;
+export interface SaveDataV4 extends Omit<SaveDataV3, 'version'> {
+  version: 4;
+  // Expansion 3.5: Thổi Hồn
+  npcAffinity: Record<string, number>;
+  unlockedSecretStories: SecretStoryEntry[];
+  rumors: RumorEntry[];
+  unlockedRecipes: RecipeId[];
+  inventoryIngredients: Partial<Record<IngredientId, number>>;
+  questMarkerMode: QuestMarkerMode;
+  fishCaughtCount: number;
+  petsGivenCount: number;
+  remediesGivenCount: number;
+  roadEventsCompletedCount: number;
+  rareItemsBought: string[];
+  sketchedIds: string[];
+}
+
+export type SaveData = SaveDataV4;
 
 export interface ToastEvent {
   id: string;
@@ -847,4 +1050,25 @@ export interface GameStateSnapshot {
   tradesCompletedCount: number;
   dishesSharedCount: number;
   relicsFoundCount: number;
+  // Expansion 3.5: Thổi Hồn state
+  npcAffinity: Record<string, number>;
+  unlockedSecretStories: SecretStoryEntry[];
+  rumors: RumorEntry[];
+  unlockedRecipes: RecipeId[];
+  inventoryIngredients: Partial<Record<IngredientId, number>>;
+  questMarkerMode: QuestMarkerMode;
+  fishCaughtCount: number;
+  petsGivenCount: number;
+  remediesGivenCount: number;
+  roadEventsCompletedCount: number;
+  rareItemsBought: string[];
+  sketchedIds: string[];
+  hudHidden: boolean;
+  musicMomentsEnabled: boolean;
+  activeActionAnim: PlayerActionKind | null;
+  fishingState: FishingState;
+  activeRoadEvent: RoadEventState | null;
+  staminaBuff: StaminaBuffState;
+  isMarketMerchantActive: boolean;
+  trackedQuestId: QuestId | null;
 }

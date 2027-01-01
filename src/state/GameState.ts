@@ -1,6 +1,8 @@
 import {
   ALL_LANDMARK_IDS,
   ALL_QUEST_IDS,
+  ALL_RECIPE_IDS,
+  getAffinityTier,
   type ActivityModalKind,
   type AudioSettings,
   type CalendarWeatherState,
@@ -8,22 +10,31 @@ import {
   type CollectibleKind,
   type DialogueViewState,
   type FestivalKind,
+  type FishingState,
   type FortuneSlip,
   type GameStateSnapshot,
   type GearId,
+  type IngredientId,
   type InteractableTarget,
   type LandmarkId,
   type LanternWishEntry,
   type ModalKind,
+  type NpcId,
+  type PlayerActionKind,
   type QuestDef,
   type QuestId,
+  type QuestMarkerMode,
   type QuestObjective,
   type QuestProgress,
   type QuestStatus,
   type RecipeId,
   type RegionalMusicStyle,
-  type SaveDataV3,
+  type RoadEventState,
+  type RumorEntry,
+  type SaveDataV4,
   type SeasonId,
+  type SecretStoryEntry,
+  type StaminaBuffState,
   type TimeOfDayPhase,
   type TimeOfDayState,
   type ToastEvent,
@@ -55,6 +66,17 @@ export const INITIAL_HOUR = 9.0;
 export const STARTER_COINS = 150;
 export const STARTER_STAMINA = 100;
 export const STARTER_UNLOCKED_VEHICLES: readonly VehicleMode[] = ['foot', 'sampan'] as const;
+export const STARTER_INGREDIENTS: Readonly<Partial<Record<IngredientId, number>>> = {
+  hoa_sen: 2,
+  duong_phen: 1,
+  thao_duoc: 2,
+};
+export const STARTER_UNLOCKED_RECIPES: readonly RecipeId[] = [...ALL_RECIPE_IDS];
+export const COOKING_TRADE_INGREDIENTS: ReadonlySet<TradeGoodId> = new Set<TradeGoodId>([
+  'duong_phen',
+  'nuoc_mam',
+  'tra_thai_nguyen',
+]);
 
 export function getTimePhase(hour: number): TimeOfDayPhase {
   const h = ((hour % 24) + 24) % 24;
@@ -195,6 +217,29 @@ export class GameStateStore {
   private isSwimming = false;
   private isSheltered = false;
 
+  // Expansion 3.5 state: Thổi Hồn
+  private npcAffinity: Record<string, number> = {};
+  private unlockedSecretStories: SecretStoryEntry[] = [];
+  private rumors: RumorEntry[] = [];
+  private unlockedRecipes = new Set<RecipeId>(STARTER_UNLOCKED_RECIPES);
+  private inventoryIngredients: Partial<Record<IngredientId, number>> = {
+    ...STARTER_INGREDIENTS,
+  };
+  private questMarkerMode: QuestMarkerMode = 'tracked_only';
+  private fishCaughtCount = 0;
+  private petsGivenCount = 0;
+  private remediesGivenCount = 0;
+  private roadEventsCompletedCount = 0;
+  private rareItemsBought = new Set<string>();
+  private sketchedIds = new Set<string>();
+  private hudHidden = false;
+  private musicMomentsEnabled = true;
+  private activeActionAnim: PlayerActionKind | null = null;
+  private fishingState: FishingState = 'idle';
+  private activeRoadEvent: RoadEventState | null = null;
+  private staminaBuff: StaminaBuffState = null;
+  private trackedQuestId: QuestId | null = null;
+
   constructor(bus: GameEventBus = eventBus) {
     this.bus = bus;
   }
@@ -211,7 +256,7 @@ export class GameStateStore {
       season: this.season,
       weather: this.weather,
       festival: this.festival,
-      isMarketDay: this.lunarDay % 5 === 1,
+      isMarketDay: this.lunarDay % 5 === 1 || this.lunarDay === 15,
       floodActive,
       autoCycle: this.weatherAutoCycle,
       rainIntensity: this.rainIntensity,
@@ -288,6 +333,35 @@ export class GameStateStore {
       tradesCompletedCount: this.tradesCompletedCount,
       dishesSharedCount: this.dishesSharedCount,
       relicsFoundCount: this.relicsFoundCount,
+      // Expansion 3.5: Thổi Hồn
+      npcAffinity: { ...this.npcAffinity },
+      unlockedSecretStories: this.unlockedSecretStories.map((s) => ({ ...s })),
+      rumors: this.rumors.map((r) => ({ ...r })),
+      unlockedRecipes: Array.from(this.unlockedRecipes),
+      inventoryIngredients: { ...this.inventoryIngredients },
+      questMarkerMode: this.questMarkerMode,
+      fishCaughtCount: this.fishCaughtCount,
+      petsGivenCount: this.petsGivenCount,
+      remediesGivenCount: this.remediesGivenCount,
+      roadEventsCompletedCount: this.roadEventsCompletedCount,
+      rareItemsBought: Array.from(this.rareItemsBought),
+      sketchedIds: Array.from(this.sketchedIds),
+      hudHidden: this.hudHidden,
+      musicMomentsEnabled: this.musicMomentsEnabled,
+      activeActionAnim: this.activeActionAnim,
+      fishingState: this.fishingState,
+      activeRoadEvent: this.activeRoadEvent
+        ? {
+            ...this.activeRoadEvent,
+            targetPos: this.activeRoadEvent.targetPos
+              ? { ...this.activeRoadEvent.targetPos }
+              : undefined,
+            choices: this.activeRoadEvent.choices.map((c) => ({ ...c })),
+          }
+        : null,
+      staminaBuff: this.staminaBuff ? { ...this.staminaBuff } : null,
+      isMarketMerchantActive: calendarWeather.isMarketDay || this.lunarDay === 15,
+      trackedQuestId: this.trackedQuestId,
     };
   }
 
@@ -478,6 +552,10 @@ export class GameStateStore {
       if (this.coins < price) return false;
       this.coins -= price;
       this.inventoryGoods[goodId] = this.getTradeGoodCount(goodId) + qty;
+      if (COOKING_TRADE_INGREDIENTS.has(goodId)) {
+        const ingId = goodId as IngredientId;
+        this.inventoryIngredients[ingId] = (this.inventoryIngredients[ingId] ?? 0) + qty;
+      }
       this.bus.emit('economy:coins_changed', {
         coins: this.coins,
         delta: -price,
@@ -488,6 +566,12 @@ export class GameStateStore {
       const next = this.getTradeGoodCount(goodId) - qty;
       if (next === 0) delete this.inventoryGoods[goodId];
       else this.inventoryGoods[goodId] = next;
+      if (COOKING_TRADE_INGREDIENTS.has(goodId)) {
+        const ingId = goodId as IngredientId;
+        const nextIng = Math.max(0, (this.inventoryIngredients[ingId] ?? 0) - qty);
+        if (nextIng === 0) delete this.inventoryIngredients[ingId];
+        else this.inventoryIngredients[ingId] = nextIng;
+      }
       this.coins += price;
       this.bus.emit('economy:coins_changed', {
         coins: this.coins,
@@ -791,6 +875,8 @@ export class GameStateStore {
   collectItem(id: string, kind: CollectibleKind, nameVi?: string): boolean {
     if (this.collectedIds.has(id)) return false;
     this.collectedIds.add(id);
+    // Feed gathering directly into cooking & remedies ingredients
+    this.inventoryIngredients[kind] = (this.inventoryIngredients[kind] ?? 0) + 1;
     this.bus.emit('collectible:picked', {
       id,
       kind,
@@ -1265,9 +1351,256 @@ export class GameStateStore {
     });
   }
 
-  toSaveData(): SaveDataV3 {
+  // ---------------------------------------------------------------------------
+  // Expansion 3.5 Mutators: Affinity, Stories, Rumors, Ingredients, Fishing,
+  // Road Events, Stamina Buffs, HUD/Marker Settings, Music Moments
+  // ---------------------------------------------------------------------------
+
+  getNpcAffinity(npcId: NpcId): number {
+    return this.npcAffinity[npcId] ?? 0;
+  }
+
+  addNpcAffinity(npcId: NpcId, delta: number): number {
+    if (!npcId || !Number.isFinite(delta) || delta === 0) {
+      return this.getNpcAffinity(npcId);
+    }
+    const prev = this.getNpcAffinity(npcId);
+    const next = Math.max(0, Math.min(100, Math.round(prev + delta)));
+    const actualDelta = next - prev;
+    if (actualDelta !== 0) {
+      this.npcAffinity[npcId] = next;
+      this.bus.emit('npc:affinity_changed', {
+        npcId,
+        score: next,
+        tier: getAffinityTier(next),
+        delta: actualDelta,
+      });
+      this.emitStateChanged();
+    }
+    return next;
+  }
+
+  unlockSecretStory(story: SecretStoryEntry): boolean {
+    if (!story.id) return false;
+    if (this.unlockedSecretStories.some((s) => s.id === story.id)) return false;
+    this.unlockedSecretStories.push({ ...story });
+    this.emitStateChanged();
+    return true;
+  }
+
+  addRumor(rumor: RumorEntry): boolean {
+    if (!rumor.id) return false;
+    if (this.rumors.some((r) => r.id === rumor.id)) return false;
+    this.rumors.push({ ...rumor });
+    if (this.rumors.length > 50) {
+      this.rumors.splice(0, this.rumors.length - 50);
+    }
+    this.emitStateChanged();
+    return true;
+  }
+
+  unlockRecipe(id: RecipeId): boolean {
+    if (this.unlockedRecipes.has(id)) return false;
+    this.unlockedRecipes.add(id);
+    this.emitStateChanged();
+    return true;
+  }
+
+  hasUnlockedRecipe(id: RecipeId): boolean {
+    return this.unlockedRecipes.has(id);
+  }
+
+  getIngredientCount(id: IngredientId): number {
+    return this.inventoryIngredients[id] ?? 0;
+  }
+
+  addIngredient(id: IngredientId, count = 1): number {
+    const qty = Math.max(0, Math.floor(count));
+    if (qty === 0) return this.getIngredientCount(id);
+    const next = this.getIngredientCount(id) + qty;
+    this.inventoryIngredients[id] = next;
+    this.emitStateChanged();
+    return next;
+  }
+
+  consumeIngredient(id: IngredientId, count = 1): boolean {
+    const qty = Math.max(0, Math.floor(count));
+    if (qty === 0) return true;
+    const current = this.getIngredientCount(id);
+    if (current < qty) return false;
+    const next = current - qty;
+    if (next === 0) {
+      delete this.inventoryIngredients[id];
+    } else {
+      this.inventoryIngredients[id] = next;
+    }
+    this.emitStateChanged();
+    return true;
+  }
+
+  setQuestMarkerMode(mode: QuestMarkerMode): void {
+    if (this.questMarkerMode === mode) return;
+    this.questMarkerMode = mode;
+    this.emitStateChanged();
+  }
+
+  setHudHidden(hidden: boolean): void {
+    if (this.hudHidden === hidden) return;
+    this.hudHidden = hidden;
+    this.bus.emit('hud:visibility_changed', { hidden });
+    this.emitStateChanged();
+  }
+
+  toggleHudHidden(): boolean {
+    this.setHudHidden(!this.hudHidden);
+    return this.hudHidden;
+  }
+
+  setMusicMomentsEnabled(enabled: boolean): void {
+    if (this.musicMomentsEnabled === enabled) return;
+    this.musicMomentsEnabled = enabled;
+    this.emitStateChanged();
+  }
+
+  setActiveActionAnim(kind: PlayerActionKind | null, durationSec = 0.85): void {
+    this.activeActionAnim = kind;
+    if (kind !== null) {
+      this.bus.emit('player:action_anim', {
+        kind,
+        durationSec: Math.max(0.1, durationSec),
+      });
+    }
+    this.emitStateChanged();
+  }
+
+  setFishingState(state: FishingState, messageVi?: string): void {
+    if (this.fishingState === state && messageVi === undefined) return;
+    this.fishingState = state;
+    this.bus.emit('fishing:state_changed', { state, messageVi });
+    this.emitStateChanged();
+  }
+
+  setActiveRoadEvent(event: RoadEventState | null): void {
+    if (event) {
+      const cloned: RoadEventState = {
+        ...event,
+        targetPos: event.targetPos ? { ...event.targetPos } : undefined,
+        choices: event.choices.map((c) => ({ ...c })),
+      };
+      this.activeRoadEvent = cloned;
+      this.bus.emit('road_event:shown', { event: cloned });
+      this.emitStateChanged();
+      return;
+    }
+    if (this.activeRoadEvent !== null) {
+      this.activeRoadEvent = null;
+      this.bus.emit('road_event:cleared');
+      this.emitStateChanged();
+    }
+  }
+
+  resolveRoadEvent(choiceId: string): void {
+    if (!this.activeRoadEvent) return;
+    const eventId = this.activeRoadEvent.id;
+    this.activeRoadEvent = null;
+    this.bus.emit('road_event:resolved', { eventId, choiceId });
+    this.bus.emit('road_event:cleared');
+    this.emitStateChanged();
+  }
+
+  applyStaminaBuff(labelVi: string, regenMultiplier: number, durationSec: number): void {
+    if (!Number.isFinite(durationSec) || durationSec <= 0) {
+      if (this.staminaBuff !== null) {
+        this.staminaBuff = null;
+        this.emitStateChanged();
+      }
+      return;
+    }
+    this.staminaBuff = {
+      labelVi,
+      regenMultiplier: Math.max(1, Number.isFinite(regenMultiplier) ? regenMultiplier : 1),
+      remainingSec: durationSec,
+    };
+    this.emitStateChanged();
+  }
+
+  tickStaminaBuff(dt: number): void {
+    if (!this.staminaBuff || !Number.isFinite(dt) || dt <= 0) return;
+    const prevCeil = Math.ceil(this.staminaBuff.remainingSec);
+    this.staminaBuff.remainingSec -= dt;
+    if (this.staminaBuff.remainingSec <= 0) {
+      this.staminaBuff = null;
+      this.emitStateChanged();
+    } else if (Math.ceil(this.staminaBuff.remainingSec) !== prevCeil) {
+      this.emitStateChanged();
+    }
+  }
+
+  recordFishCaught(addFishIngredient = true): number {
+    this.fishCaughtCount += 1;
+    if (addFishIngredient) {
+      this.inventoryIngredients.ca = (this.inventoryIngredients.ca ?? 0) + 1;
+    }
+    this.emitStateChanged();
+    return this.fishCaughtCount;
+  }
+
+  recordPetGiven(): number {
+    this.petsGivenCount += 1;
+    this.emitStateChanged();
+    return this.petsGivenCount;
+  }
+
+  recordRemedyGiven(): number {
+    this.remediesGivenCount += 1;
+    this.emitStateChanged();
+    return this.remediesGivenCount;
+  }
+
+  recordRoadEventCompleted(): number {
+    this.roadEventsCompletedCount += 1;
+    this.emitStateChanged();
+    return this.roadEventsCompletedCount;
+  }
+
+  buyRareItem(id: string): boolean {
+    if (!id || this.rareItemsBought.has(id)) return false;
+    this.rareItemsBought.add(id);
+    this.emitStateChanged();
+    return true;
+  }
+
+  hasRareItem(id: string): boolean {
+    return this.rareItemsBought.has(id);
+  }
+
+  recordSketchCapture(sketchId: string, landmarkId: LandmarkId, titleVi: string): boolean {
+    if (!sketchId) return false;
+    const isNew = !this.sketchedIds.has(sketchId);
+    this.sketchedIds.add(sketchId);
+    this.bus.emit('sketch:captured', { sketchId, landmarkId, titleVi });
+    this.emitStateChanged();
+    return isNew;
+  }
+
+  setTrackedQuestId(id: QuestId | null): void {
+    if (this.trackedQuestId === id) return;
+    this.trackedQuestId = id;
+    this.bus.emit('quest:tracked_changed', { questId: id });
+    this.emitStateChanged();
+  }
+
+  triggerMusicMoment(
+    reason: 'discovery' | 'sit' | 'dusk_dawn' | 'elevation' | 'performance' | 'sketch',
+    style?: RegionalMusicStyle,
+  ): void {
+    if (!this.musicMomentsEnabled) return;
+    this.bus.emit('music:moment', { reason, style });
+  }
+
+  toSaveData(): SaveDataV4 {
     return {
-      version: 3,
+      version: 4,
       savedAt: new Date().toISOString(),
       playerPos: { ...this.playerPos },
       playerYaw: this.playerYaw,
@@ -1313,10 +1646,23 @@ export class GameStateStore {
       tradesCompletedCount: this.tradesCompletedCount,
       dishesSharedCount: this.dishesSharedCount,
       relicsFoundCount: this.relicsFoundCount,
+      // Expansion 3.5: Thổi Hồn
+      npcAffinity: { ...this.npcAffinity },
+      unlockedSecretStories: this.unlockedSecretStories.map((s) => ({ ...s })),
+      rumors: this.rumors.map((r) => ({ ...r })),
+      unlockedRecipes: Array.from(this.unlockedRecipes),
+      inventoryIngredients: { ...this.inventoryIngredients },
+      questMarkerMode: this.questMarkerMode,
+      fishCaughtCount: this.fishCaughtCount,
+      petsGivenCount: this.petsGivenCount,
+      remediesGivenCount: this.remediesGivenCount,
+      roadEventsCompletedCount: this.roadEventsCompletedCount,
+      rareItemsBought: Array.from(this.rareItemsBought),
+      sketchedIds: Array.from(this.sketchedIds),
     };
   }
 
-  applySaveData(data: SaveDataV3): void {
+  applySaveData(data: SaveDataV4): void {
     this.playerPos = { ...data.playerPos };
     this.playerYaw = data.playerYaw;
     const h = normalizeHour(data.hour);
@@ -1395,6 +1741,30 @@ export class GameStateStore {
     this.tradesCompletedCount = data.tradesCompletedCount ?? 0;
     this.dishesSharedCount = data.dishesSharedCount ?? 0;
     this.relicsFoundCount = data.relicsFoundCount ?? 0;
+
+    // Expansion 3.5 restore
+    this.npcAffinity = { ...(data.npcAffinity ?? {}) };
+    this.unlockedSecretStories = (data.unlockedSecretStories ?? []).map((s) => ({ ...s }));
+    this.rumors = (data.rumors ?? []).map((r) => ({ ...r }));
+    const recipes =
+      data.unlockedRecipes && data.unlockedRecipes.length > 0
+        ? data.unlockedRecipes
+        : [...STARTER_UNLOCKED_RECIPES];
+    this.unlockedRecipes = new Set<RecipeId>(recipes);
+    this.inventoryIngredients = { ...(data.inventoryIngredients ?? STARTER_INGREDIENTS) };
+    this.questMarkerMode = data.questMarkerMode ?? 'tracked_only';
+    this.fishCaughtCount = data.fishCaughtCount ?? 0;
+    this.petsGivenCount = data.petsGivenCount ?? 0;
+    this.remediesGivenCount = data.remediesGivenCount ?? 0;
+    this.roadEventsCompletedCount = data.roadEventsCompletedCount ?? 0;
+    this.rareItemsBought = new Set<string>(data.rareItemsBought ?? []);
+    this.sketchedIds = new Set<string>(data.sketchedIds ?? []);
+    this.hudHidden = false;
+    this.activeActionAnim = null;
+    this.fishingState = 'idle';
+    this.activeRoadEvent = null;
+    this.staminaBuff = null;
+    this.trackedQuestId = null;
 
     this.activeDialogue = null;
     this.activeActivity = null;
@@ -1481,6 +1851,27 @@ export class GameStateStore {
     this.tradesCompletedCount = 0;
     this.dishesSharedCount = 0;
     this.relicsFoundCount = 0;
+
+    // Reset Expansion 3.5 fields
+    this.npcAffinity = {};
+    this.unlockedSecretStories = [];
+    this.rumors = [];
+    this.unlockedRecipes = new Set<RecipeId>(STARTER_UNLOCKED_RECIPES);
+    this.inventoryIngredients = { ...STARTER_INGREDIENTS };
+    this.questMarkerMode = 'tracked_only';
+    this.fishCaughtCount = 0;
+    this.petsGivenCount = 0;
+    this.remediesGivenCount = 0;
+    this.roadEventsCompletedCount = 0;
+    this.rareItemsBought.clear();
+    this.sketchedIds.clear();
+    this.hudHidden = false;
+    this.musicMomentsEnabled = true;
+    this.activeActionAnim = null;
+    this.fishingState = 'idle';
+    this.activeRoadEvent = null;
+    this.staminaBuff = null;
+    this.trackedQuestId = null;
 
     this.bus.emit('time:changed', { ...this.time });
     this.bus.emit('calendar:changed', this.getCalendarWeatherState());

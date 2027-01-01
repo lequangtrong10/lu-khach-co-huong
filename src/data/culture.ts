@@ -1,14 +1,177 @@
 import type {
+  BauCuaFace,
   CaDaoEntry,
   FortuneSlip,
   GearId,
+  IngredientId,
   LandmarkId,
   RecipeId,
   RegionalMusicStyle,
   RegionZone,
+  StoryNpcId,
   TradeGoodId,
   VehicleMode,
 } from '../types';
+
+export interface BauCuaFaceMeta {
+  id: BauCuaFace;
+  labelVi: string;
+  emoji: string;
+}
+
+export const BAU_CUA_FACES: readonly BauCuaFaceMeta[] = [
+  { id: 'bau', labelVi: 'Bầu', emoji: '🍐' },
+  { id: 'cua', labelVi: 'Cua', emoji: '🦀' },
+  { id: 'tom', labelVi: 'Tôm', emoji: '🦐' },
+  { id: 'ca', labelVi: 'Cá', emoji: '🐟' },
+  { id: 'ga', labelVi: 'Gà', emoji: '🐓' },
+  { id: 'nai', labelVi: 'Nai', emoji: '🦌' },
+];
+
+export const INGREDIENT_LABELS_VI: Readonly<Record<IngredientId, string>> = {
+  hoa_sen: 'Hoa sen',
+  thao_duoc: 'Thảo dược',
+  chuong_gio: 'Chuông gió',
+  go_khac: 'Gỗ khắc',
+  ca: 'Cá sông tươi',
+  duong_phen: 'Đường phèn',
+  nuoc_mam: 'Nước mắm nhĩ',
+  tra_thai_nguyen: 'Trà Thái Nguyên',
+};
+
+export interface RareMarketItemDef {
+  id: string;
+  nameVi: string;
+  price: number;
+  descriptionVi: string;
+}
+
+export const RARE_MARKET_ITEMS: readonly RareMarketItemDef[] = [
+  {
+    id: 'cong_thuc_bi_truyen',
+    nameVi: 'Bí kíp nấu Chè Sen Cung Đình',
+    price: 140,
+    descriptionVi:
+      'Cuốn sổ tay cũ chép bí quyết hầm hạt sen thanh ngọt của ngự thiện cố đô. Tặng kèm nguyên liệu quý & mở thêm lời đồn buôn xa.',
+  },
+  {
+    id: 'den_long_ngoc',
+    nameVi: 'Đèn Lồng Ngọc Cố Đô',
+    price: 180,
+    descriptionVi:
+      'Chiếc đèn lồng khảm men ngọc bích tỏa ánh sáng dịu ấm, chỉ xuất hiện vào ngày Chợ Phiên hoặc đêm Rằm.',
+  },
+];
+
+export const RARE_MARKET_ITEM_MAP: Readonly<Record<string, RareMarketItemDef>> =
+  RARE_MARKET_ITEMS.reduce(
+    (acc, item) => {
+      acc[item.id] = item;
+      return acc;
+    },
+    {} as Record<string, RareMarketItemDef>,
+  );
+
+export function getRareMarketItemById(id: string): RareMarketItemDef | undefined {
+  return RARE_MARKET_ITEM_MAP[id];
+}
+
+export interface NpcSecretStoryDef {
+  titleVi: string;
+  textVi: string;
+  caDaoId: string;
+}
+
+/**
+ * 14 distinct, warm, heartfelt Vietnamese secret stories unlocked when reaching
+ * Affinity Tier 3 ("Thân thiết", >= 66) with each named story NPC.
+ */
+export const NPC_SECRET_STORIES: Readonly<Record<StoryNpcId, NpcSecretStoryDef>> = {
+  bac_nam: {
+    titleVi: 'Chiếc ấm sành năm nào',
+    textVi:
+      'Bác Năm từng là người lái đò vượt sông mùa lũ hồi trẻ. Chiếc ấm trà đất sành nứt nhẹ trên bàn là của người bạn cũ tặng trước khi vào Nam lập nghiệp — ngày nào bác cũng giữ ấm một chén trà sen, lặng lẽ mong có người mang tin xưa quay về.',
+    caDaoId: 'cd_bac_2',
+  },
+  co_may: {
+    titleVi: 'Dải lụa màu nắng cuối thu',
+    textVi:
+      'Mỗi mùa thu Cô Mây đều dệt riêng một dải lụa màu vàng nhạt cất vào hòm gỗ mít. Đó là màu áo mẹ cô mặc trong chiều tiễn con học nghề dệt. Cô bảo: "Có những màu chẳng bao giờ phai, chỉ cần mình còn nghe tiếng khung cửi."',
+    caDaoId: 'cd_bac_1',
+  },
+  chu_ba: {
+    titleVi: 'Chiếc đèn cá chép đầu tiên',
+    textVi:
+      'Hồi mới lên nghề mộc, Chú Ba từng mất suốt ba đêm để vót nan trúc làm chiếc đèn cá chép đầu tiên cho em gái nhỏ. Sau này em lấy chồng xa, chú vẫn giữ khuôn trúc cũ treo nơi xà nhà để mỗi mùa Trung Thu lại thắp lên một ngọn nến nhớ thương.',
+    caDaoId: 'cd_bac_3',
+  },
+  be_lua: {
+    titleVi: 'Điều ước giấu trong chong chóng',
+    textVi:
+      'Bé Lúa thì thầm rằng em luôn đếm đủ một trăm vòng chong chóng mỗi chiều trước khi về nhà. Em tin gió từ Đồi Lúa Vàng sẽ mang điều ước "bà nội hết đau chân và cả làng lúc nào cũng vui" bay thật cao qua đỉnh mây.',
+    caDaoId: 'cd_nui_4',
+  },
+  ong_hai: {
+    titleVi: 'Bức thư chưa gửi bên mũi đò',
+    textVi:
+      'Dưới ván sàn Bến Đò Chiều, Ông Hai giấu một mảnh gỗ khắc tên con tàu cũ của cha mình. Bao năm qua ông vẫn thắp đèn muộn hơn mọi người nửa canh giờ — không chỉ dẫn lối khách lạ, mà vì sợ nếu có chiếc đò lạc đường thì vẫn thấy quê nhà còn sáng.',
+    caDaoId: 'cd_bac_3',
+  },
+  ba_tu: {
+    titleVi: 'Gốc trúc bên am cũ',
+    textVi:
+      'Bà Tư chưa bao giờ kể rằng gốc trúc lớn nhất sau am thuốc được trồng từ ngày thầy thuốc cũ của bà qua đời. Mỗi khi trời trở gió, bà lại hái một nắm lá non nấu ấm nước ấm cho cả xóm, như cách ông từng sưởi ấm đôi bàn tay lạnh của cô học trò năm xưa.',
+    caDaoId: 'cd_nui_1',
+  },
+  tieu_su: {
+    titleVi: 'Tiếng chuông nhớ mẹ',
+    textVi:
+      'Tiểu Sư Tịnh Tâm mồ côi từ bé và lớn lên dưới tiếng Đại Hồng Chung của Chùa Cổ Đỉnh Mây. Chú tiểu thú nhận mỗi chiều thỉnh chuông, ngoài lời cầu bình an cho non sông, chú luôn ngân thêm một nhịp thật nhẹ để gửi theo mây lời chào mẹ.',
+    caDaoId: 'cd_nui_2',
+  },
+  minh_khoi: {
+    titleVi: 'Trang giấy trắng cuối cuộn họa',
+    textVi:
+      'Trong cuộn giấy dó của Minh Khôi có hàng chục bức tranh danh thắng, nhưng trang cuối cùng vẫn bỏ trống. Anh cười hiền bảo trang ấy dành để vẽ ánh đèn hiên nhà nơi anh dừng chân mãi mãi — vì người vẽ đường xa đôi khi cũng nhớ một mái ngói quen.',
+    caDaoId: 'cd_trung_3',
+  },
+  co_dao: {
+    titleVi: 'Chiếc bình men lam lỗi nhịp',
+    textVi:
+      'Sau quầy gốm có một chiếc bình men lam hơi méo và loang màu mà Cô Đào không bao giờ chịu bán. Đó là chiếc bình đầu tay của cha cô trước khi rời lò gốm. Cô nói: "Đồ hoàn hảo thì ai cũng chuộng, nhưng vết méo ấy mới giữ trọn hơi ấm bàn tay cha."',
+    caDaoId: 'cd_bac_4',
+  },
+  cu_do: {
+    titleVi: 'Câu thơ bị mưa nhòe',
+    textVi:
+      'Trên trang đầu tập thơ riêng, Cụ Đồ Thanh chép dở một bài thơ tặng người tri kỷ năm đôi mươi. Hơn năm mươi năm trôi qua, chữ mực đã nhòe đi vì những mùa mưa xuân, nhưng cụ vẫn ngồi dưới gốc đào mỉm cười vì nhớ từng dấu phẩy như vừa mới viết.',
+    caDaoId: 'cd_trung_1',
+  },
+  ong_dia: {
+    titleVi: 'Nguồn gốc đàn đom đóm miếu cổ',
+    textVi:
+      'Ông Địa hạ giọng kể rằng xưa kia có một người tiều phu lạc giữa rừng sương đúng đêm ba mươi. Ngọn đèn dầu cạn dần nhưng hàng trăm chú đom đóm đã tụ lại thành vệt sáng dẫn ông về tới miếu. Từ đó, Ông Địa luôn dặn người qua đường giữ một ngọn lửa hiền trong tim.',
+    caDaoId: 'cd_nui_3',
+  },
+  ba_chu_tro: {
+    titleVi: 'Ngọn đèn hiên không bao giờ tắt',
+    textVi:
+      'Bà Chủ Trọ mở Quán Trọ Đêm Mưa sau một lần chồng bà đi buôn gặp cơn bão lớn và được một mái hiên xa lạ cưu mang qua đêm. Bà thề suốt đời không bao giờ tắt đèn trước khi dứt hạt mưa — để bất kỳ lữ khách nào lỡ bước cũng thấy còn một nơi chờ mình.',
+    caDaoId: 'cd_trung_2',
+  },
+  thuong_nhan_ha: {
+    titleVi: 'Tấm bản đồ vẽ bằng trí nhớ',
+    textVi:
+      'Bên trong hòm gỗ trầm, Thương Nhân Hạ cất tấm bản đồ vẽ nét run run từ ba mươi năm trước — đánh dấu không phải mỏ bạc hay kho hàng, mà là những giếng nước ngọt, quán trà miễn phí và mái đình từng che nắng cho ông thời tay trắng.',
+    caDaoId: 'cd_trung_4',
+  },
+  tram_truong: {
+    titleVi: 'Bức thư gửi muộn mười năm',
+    textVi:
+      'Trạm Trưởng Minh vẫn giữ trong tủ khóa một bức thư chưa có người nhận, tìm thấy bên bờ sông mùa nước nổi nhiều năm trước. Ông chọn làm người giữ Trạm Dịch Nam Bộ suốt đời vì tin rằng mỗi bức thư được trao tận tay là một nỗi nhớ được trở về nhà.',
+    caDaoId: 'cd_nam_1',
+  },
+};
 
 export interface TradeGoodDef {
   id: TradeGoodId;
@@ -24,7 +187,10 @@ export interface RecipeDef {
   id: RecipeId;
   nameVi: string;
   costCoins: number;
+  ingredients: Partial<Record<IngredientId, number>>;
   staminaRestore: number;
+  buffDurationSec: number;
+  buffLabelVi: string;
   descriptionVi: string;
   shareBonusVi: string;
 }
@@ -139,48 +305,64 @@ export const TRADE_GOODS: readonly TradeGoodDef[] = [
 ];
 
 /**
- * 5 cozy Vietnamese dishes that restore stamina and can be shared with NPCs.
+ * 5 cozy Vietnamese dishes crafted from real gathered/traded ingredients (plus rice coin cost).
+ * Sharing with NPCs builds heartfelt Affinity across 3 tiers (no flat coin selling).
  */
 export const RECIPES: readonly RecipeDef[] = [
   {
     id: 'com_nam',
     nameVi: 'Cơm nắm muối vừng',
-    costCoins: 10,
+    costCoins: 8,
+    ingredients: {},
     staminaRestore: 35,
-    descriptionVi: 'Gạo nếp nương nắm chặt tay chấm muối vừng rang thơm bùi.',
-    shareBonusVi: 'Món quê giản dị khiến dân làng cười ấm áp (+12 xu).',
+    buffDurationSec: 75,
+    buffLabelVi: 'Bền sức cơm nắm',
+    descriptionVi: 'Gạo nếp nương nắm chặt tay chấm muối vừng rang thơm bùi (món khởi đầu dễ nấu).',
+    shareBonusVi: 'Món quê giản dị tăng tình cảm với dân làng (+12 / +25 hảo cảm nếu hợp khẩu vị).',
   },
   {
     id: 'com_lam',
     nameVi: 'Cơm lam ống trúc',
-    costCoins: 18,
+    costCoins: 10,
+    ingredients: { thao_duoc: 1 },
     staminaRestore: 55,
-    descriptionVi: 'Nếp thơm nướng trong ống tre non trên bếp than hồng.',
-    shareBonusVi: 'Hương tre núi rừng gợi nhớ tuổi thơ (+20 xu).',
+    buffDurationSec: 105,
+    buffLabelVi: 'Dẻo bền sơn cước',
+    descriptionVi: 'Nếp thơm nướng trong ống tre non ướp lá thảo dược trên bếp than hồng.',
+    shareBonusVi: 'Hương tre núi rừng gợi nhớ tuổi thơ (+12 / +25 hảo cảm nếu hợp khẩu vị).',
   },
   {
     id: 'ca_kho_to',
     nameVi: 'Cá kho tộ tiêu xanh',
-    costCoins: 26,
+    costCoins: 0,
+    ingredients: { ca: 1, nuoc_mam: 1 },
     staminaRestore: 75,
-    descriptionVi: 'Cá sông kho niêu đất đậm đà nước mắm nhĩ, rắc hành lá.',
-    shareBonusVi: 'Nồi cá thơm lừng làm quán trọ rộn tiếng khen (+28 xu).',
+    buffDurationSec: 150,
+    buffLabelVi: 'No ấm đường xa',
+    descriptionVi: 'Cá sông tươi kho niêu đất đậm đà nước mắm nhĩ, rắc hành lá tiêu xanh.',
+    shareBonusVi: 'Nồi cá thơm lừng kết nối tình làng nghĩa xóm (+12 / +25 hảo cảm nếu hợp khẩu vị).',
   },
   {
     id: 'che_hat_sen',
     nameVi: 'Chè hạt sen long nhãn',
-    costCoins: 20,
+    costCoins: 0,
+    ingredients: { hoa_sen: 2, duong_phen: 1 },
     staminaRestore: 60,
+    buffDurationSec: 120,
+    buffLabelVi: 'Hương sen thanh mát',
     descriptionVi: 'Hạt sen hầm đường phèn thanh dịu, giải tỏa mệt mỏi đường xa.',
-    shareBonusVi: 'Vị ngọt thanh mát mang lại lời chúc bình an (+24 xu).',
+    shareBonusVi: 'Vị ngọt thanh mát sưởi ấm lòng người (+12 / +25 hảo cảm nếu hợp khẩu vị).',
   },
   {
     id: 'nuoc_voi',
-    nameVi: 'Ấm nước vối đá mát',
-    costCoins: 8,
-    staminaRestore: 30,
-    descriptionVi: 'Lá vối hãm nóng dịu cổ, thơm mùi nắng đồng bằng.',
-    shareBonusVi: 'Chén nước nghĩa tình kết nối lữ khách bốn phương (+10 xu).',
+    nameVi: 'Nước vối trà sen',
+    costCoins: 0,
+    ingredients: { hoa_sen: 1, tra_thai_nguyen: 1 },
+    staminaRestore: 38,
+    buffDurationSec: 90,
+    buffLabelVi: 'Thanh nhiệt tỉnh táo',
+    descriptionVi: 'Lá vối hãm cùng trà Thái Nguyên và hương sen dịu cổ, thơm mùi nắng đồng bằng.',
+    shareBonusVi: 'Chén nước nghĩa tình kết nối lữ khách bốn phương (+12 / +25 hảo cảm nếu hợp khẩu vị).',
   },
 ];
 

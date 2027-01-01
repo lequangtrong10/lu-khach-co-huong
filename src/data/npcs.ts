@@ -1,4 +1,4 @@
-import type { LandmarkId, NpcDef, NpcId, NpcRole } from '../types';
+import type { LandmarkId, NpcDef, NpcId, NpcRole, RecipeId, TradeGoodId } from '../types';
 import { getGroundedPos } from '../world/TerrainHeight';
 
 /**
@@ -774,14 +774,101 @@ const INTER_VILLAGE_TRAVELERS: readonly NpcDef[] = [
     'Gió Nam thổi mạnh rồi, từ Chợ Nổi xuôi xuống Vịnh Biển Ngọc giăng buồm ra khơi thật đã!', 1.46),
 ];
 
+const STORY_FAVORITES: Readonly<
+  Record<
+    string,
+    {
+      favoriteDishes: RecipeId[];
+      likedGoods: TradeGoodId[];
+      workPose?: NpcDef['workPose'];
+    }
+  >
+> = {
+  bac_nam: { favoriteDishes: ['nuoc_voi', 'che_hat_sen'], likedGoods: ['tra_thai_nguyen', 'duong_phen'], workPose: 'tea' },
+  co_may: { favoriteDishes: ['che_hat_sen', 'com_nam'], likedGoods: ['lua_van_phuc', 'vai_thieu'], workPose: 'sell' },
+  chu_ba: { favoriteDishes: ['com_nam', 'ca_kho_to'], likedGoods: ['gom_bat_trang', 'tram_huong'], workPose: 'pound' },
+  be_lua: { favoriteDishes: ['che_hat_sen', 'com_lam'], likedGoods: ['vai_thieu', 'duong_phen'] },
+  ong_hai: { favoriteDishes: ['ca_kho_to', 'nuoc_voi'], likedGoods: ['nuoc_mam', 'tra_thai_nguyen'], workPose: 'row' },
+  ba_tu: { favoriteDishes: ['com_lam', 'nuoc_voi'], likedGoods: ['thao_duoc_quy', 'duong_phen'], workPose: 'pound' },
+  tieu_su: { favoriteDishes: ['che_hat_sen', 'com_nam'], likedGoods: ['tram_huong', 'tra_thai_nguyen'], workPose: 'pray' },
+  minh_khoi: { favoriteDishes: ['nuoc_voi', 'com_lam'], likedGoods: ['gom_bat_trang', 'lua_van_phuc'], workPose: 'tea' },
+  co_dao: { favoriteDishes: ['che_hat_sen', 'ca_kho_to'], likedGoods: ['gom_bat_trang', 'lua_van_phuc'], workPose: 'sell' },
+  cu_do: { favoriteDishes: ['nuoc_voi', 'che_hat_sen'], likedGoods: ['tra_thai_nguyen', 'tram_huong'], workPose: 'tea' },
+  ong_dia: { favoriteDishes: ['ca_kho_to', 'com_lam'], likedGoods: ['tram_huong', 'vai_thieu'], workPose: 'pray' },
+  ba_chu_tro: { favoriteDishes: ['ca_kho_to', 'com_lam'], likedGoods: ['nuoc_mam', 'duong_phen'], workPose: 'sell' },
+  thuong_nhan_ha: { favoriteDishes: ['che_hat_sen', 'ca_kho_to'], likedGoods: ['tram_huong', 'duong_phen'], workPose: 'sell' },
+  tram_truong: { favoriteDishes: ['com_nam', 'nuoc_voi'], likedGoods: ['nuoc_mam', 'tra_thai_nguyen'], workPose: 'tea' },
+};
+
+const SICK_VILLAGER_IDS: ReadonlySet<string> = new Set([
+  'v_lang_hoa',
+  'v_dinh_thinh',
+  'v_ben_yen',
+  'v_lua_son',
+  'v_mieu_van',
+  'v_dao_trang',
+  'v_inn_phu',
+  'v_la_tu',
+]);
+
+function roleDefaultFavorites(role: NpcRole): {
+  favoriteDishes: RecipeId[];
+  likedGoods: TradeGoodId[];
+  workPose?: NpcDef['workPose'];
+} {
+  switch (role) {
+    case 'tea_master':
+      return { favoriteDishes: ['nuoc_voi', 'che_hat_sen'], likedGoods: ['tra_thai_nguyen'], workPose: 'tea' };
+    case 'boatman':
+    case 'fisher':
+      return { favoriteDishes: ['ca_kho_to', 'nuoc_voi'], likedGoods: ['nuoc_mam'], workPose: 'row' };
+    case 'merchant':
+    case 'trader':
+    case 'weaver':
+      return { favoriteDishes: ['che_hat_sen', 'com_nam'], likedGoods: ['lua_van_phuc', 'vai_thieu'], workPose: 'sell' };
+    case 'monk':
+    case 'monk_novice':
+    case 'pilgrim':
+      return { favoriteDishes: ['che_hat_sen', 'com_nam'], likedGoods: ['tram_huong'], workPose: 'pray' };
+    case 'herbalist':
+      return { favoriteDishes: ['com_lam', 'nuoc_voi'], likedGoods: ['thao_duoc_quy'], workPose: 'pound' };
+    case 'farmer':
+    case 'potter':
+    case 'artisan':
+      return { favoriteDishes: ['com_lam', 'com_nam'], likedGoods: ['gom_bat_trang'], workPose: 'pound' };
+    case 'elder':
+    case 'scholar':
+      return { favoriteDishes: ['nuoc_voi', 'che_hat_sen'], likedGoods: ['tra_thai_nguyen'], workPose: 'sweep' };
+    case 'innkeeper':
+      return { favoriteDishes: ['ca_kho_to', 'com_lam'], likedGoods: ['duong_phen', 'nuoc_mam'], workPose: 'sell' };
+    case 'child':
+      return { favoriteDishes: ['che_hat_sen', 'com_nam'], likedGoods: ['vai_thieu'] };
+    default:
+      return { favoriteDishes: ['com_nam', 'nuoc_voi'], likedGoods: ['duong_phen'] };
+  }
+}
+
+function decorateNpc(npc: NpcDef): NpcDef {
+  const storyMeta = npc.isStoryNpc ? STORY_FAVORITES[npc.id] : undefined;
+  const defaults = storyMeta ?? roleDefaultFavorites(npc.role);
+  return {
+    ...npc,
+    favoriteDishes: npc.favoriteDishes ?? defaults.favoriteDishes,
+    likedGoods: npc.likedGoods ?? defaults.likedGoods,
+    workPose: npc.workPose ?? defaults.workPose,
+    isSick: SICK_VILLAGER_IDS.has(npc.id) ? true : npc.isSick,
+  };
+}
+
 export const NPCS: readonly NpcDef[] = [
   ...STORY_NPCS,
   ...REGIONAL_VILLAGERS,
   ...INTER_VILLAGE_TRAVELERS,
-];
+].map(decorateNpc);
 
-export const STORY_NPCS_LIST: readonly NpcDef[] = STORY_NPCS;
-export const TRAVELER_NPCS_LIST: readonly NpcDef[] = INTER_VILLAGE_TRAVELERS;
+export const STORY_NPCS_LIST: readonly NpcDef[] = NPCS.filter((n) => n.isStoryNpc);
+export const TRAVELER_NPCS_LIST: readonly NpcDef[] = NPCS.filter((n) => n.isTraveler);
+export const SICK_NPCS_LIST: readonly NpcDef[] = NPCS.filter((n) => n.isSick);
 
 export const NPC_MAP: Readonly<Record<NpcId, NpcDef>> = NPCS.reduce(
   (acc, npc) => {

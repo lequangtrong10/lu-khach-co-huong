@@ -24,6 +24,7 @@ import {
   DINH_LANG_INTERIOR_SPEC,
   DOCK_POSITIONS,
   DRUM_POSITION,
+  FISHING_SPOTS,
   FORDS,
   FORTUNE_POSITIONS,
   HUONG_WHARF_SPEC,
@@ -31,10 +32,12 @@ import {
   INN_INTERIOR_SPEC,
   INTERIOR_BUILDINGS,
   LANDMARKS,
+  MARKET_MERCHANT_POS,
   MIEU_CO_INTERIOR_SPEC,
   MINIGAME_POSITIONS,
   NHA_RUONG_INTERIOR_SPEC,
   ONG_DIA_SHRINE_POS,
+  PERFORMANCE_STAGES,
   POEM_STELE_POSITION,
   RELIC_POSITION,
   SCHOLAR_PAVILION_SPEC,
@@ -309,7 +312,30 @@ export class WorldManager {
   private readonly skyLanternGeo: THREE.CylinderGeometry;
   private readonly skyLanternBaseMat: THREE.MeshStandardMaterial;
   private readonly ringGeo: THREE.RingGeometry;
+  private readonly rainRippleGeo: THREE.RingGeometry;
   private readonly arrowGeo: THREE.ConeGeometry;
+
+  private marketMerchantGroup: THREE.Group | null = null;
+  private marketMerchantActive = false;
+  private lastTimeHour = -1;
+  private readonly rainRipples: Array<{
+    mesh: THREE.Mesh;
+    mat: THREE.MeshBasicMaterial;
+    x: number;
+    z: number;
+    age: number;
+    life: number;
+    maxScale: number;
+  }> = [];
+  private rainRippleSpawnTimer = 0;
+  private readonly contactShadowPositions: Array<{
+    x: number;
+    y: number;
+    z: number;
+    sx: number;
+    sz: number;
+  }> = [];
+  private duskClusterHalos: THREE.Sprite[] = [];
 
   private bellPivot: THREE.Group | null = null;
   private bellSwingAmp = 0;
@@ -374,6 +400,8 @@ export class WorldManager {
       0.55,
       'interior_prop',
     );
+    // Expansion 3.5: Full solid colliders for interactive props, frames, lanterns, hearths & stands
+    this.registerAdditionalPropColliders();
 
     this.roofMat = this.trackMat(
       new THREE.MeshStandardMaterial({
@@ -501,6 +529,8 @@ export class WorldManager {
     );
     this.ringGeo = this.trackGeo(new THREE.RingGeometry(0.88, 1.18, 48));
     this.ringGeo.rotateX(-Math.PI / 2);
+    this.rainRippleGeo = this.trackGeo(new THREE.RingGeometry(0.14, 0.24, 16));
+    this.rainRippleGeo.rotateX(-Math.PI / 2);
     this.arrowGeo = this.trackGeo(new THREE.ConeGeometry(0.42, 0.95, 4));
     this.arrowGeo.rotateX(Math.PI);
 
@@ -550,6 +580,12 @@ export class WorldManager {
     this.buildWaystones();
     this.buildCollectibles();
     this.buildSeatSpots();
+    this.buildMarketMerchantStall();
+    this.buildFishingSpotProps();
+    this.buildPerformanceStageProps();
+    this.buildCookingHearthBeacons();
+    this.buildContactShadowDiscs();
+    this.buildRainRipplePool();
     this.buildNatureDressing();
     this.buildKeyLights();
     this.buildQuestGuidePool();
@@ -2389,7 +2425,7 @@ export class WorldManager {
     g.add(xam);
 
     this.placeOnTerrain(this.createStoneLantern('#5eead4'), spec.center.x - 3.6, spec.center.z + 6.2, 0);
-    this.placeOnTerrain(this.createStoneLantern('#ffba52'), spec.center.x + 3.6, spec.center.z + 6.2, 0);
+    this.placeOnTerrain(this.createStoneLantern('#ffba52'), spec.center.x + 4.8, spec.center.z + 4.8, 0);
     this.root.add(g);
   }
 
@@ -2601,15 +2637,134 @@ export class WorldManager {
     finial.position.set(spec.center.x, spec.ceilingY + 6.45, spec.center.z);
     g.add(finial);
 
-    // Golden Buddha & altar at north wall
+    // Golden Buddha & layered lotus pedestal at north wall (Expansion 3.5 sculptural upgrade)
     const altar = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(5.0, 1.15, 1.35)), this.redLacquerMat);
     altar.position.set(spec.center.x, spec.floorY + 0.58, spec.center.z - spec.halfD + 1.2);
+    altar.castShadow = true;
+    altar.receiveShadow = true;
     g.add(altar);
-    const buddha = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.45, 0.65, 1.65, 10)), this.goldMat);
-    buddha.position.set(spec.center.x, spec.floorY + 2.0, spec.center.z - spec.halfD + 1.2);
-    const bHead = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.32, 10, 8)), this.goldMat);
-    bHead.position.set(spec.center.x, spec.floorY + 3.05, spec.center.z - spec.halfD + 1.2);
-    g.add(buddha, bHead);
+
+    const bx = spec.center.x;
+    const bz = spec.center.z - spec.halfD + 1.2;
+    const byBase = spec.floorY + 1.15;
+    const buddhaGroup = new THREE.Group();
+    buddhaGroup.name = 'chua_co_buddha_statue';
+    buddhaGroup.position.set(bx, byBase, bz);
+
+    // Tiered lotus pedestal (octagonal stone plinth + golden lotus bowl + merged petals)
+    const plinth = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.95, 1.08, 0.24, 8)), this.mossStoneMat);
+    plinth.position.y = 0.12;
+    plinth.castShadow = true;
+    buddhaGroup.add(plinth);
+
+    const petalParts: THREE.BufferGeometry[] = [];
+    const petalMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#c44b4b', roughness: 0.55, metalness: 0.1 }));
+    for (let p = 0; p < 10; p++) {
+      const a = (p / 10) * Math.PI * 2;
+      const pg = new THREE.SphereGeometry(0.18, 6, 5);
+      pg.scale(1.0, 0.68, 1.55);
+      pg.rotateX(0.32);
+      pg.rotateY(-a + Math.PI * 0.5);
+      pg.translate(Math.cos(a) * 0.72, 0.35, Math.sin(a) * 0.72);
+      petalParts.push(pg);
+    }
+    const mergedPetals = safeMerge(petalParts);
+    if (mergedPetals) {
+      const pm = new THREE.Mesh(this.trackGeo(mergedPetals), petalMat);
+      pm.castShadow = true;
+      buddhaGroup.add(pm);
+    }
+
+    // Merged sculpted golden Buddha body, robe drape, head, earlobes & ushnisha
+    const goldParts: THREE.BufferGeometry[] = [];
+    const lotusBase = new THREE.CylinderGeometry(0.88, 0.62, 0.26, 12);
+    lotusBase.translate(0, 0.36, 0);
+    goldParts.push(lotusBase);
+
+    const lap = new THREE.SphereGeometry(0.68, 12, 8);
+    lap.scale(1.18, 0.42, 0.85);
+    lap.translate(0, 0.66, 0.04);
+    goldParts.push(lap);
+
+    const torso = new THREE.CylinderGeometry(0.36, 0.54, 0.96, 12);
+    torso.scale(1.15, 1.0, 0.72);
+    torso.translate(0, 1.18, 0);
+    goldParts.push(torso);
+
+    const shoulders = new THREE.SphereGeometry(0.46, 10, 8);
+    shoulders.scale(1.24, 0.52, 0.68);
+    shoulders.translate(0, 1.56, 0);
+    goldParts.push(shoulders);
+
+    const hands = new THREE.SphereGeometry(0.18, 8, 6);
+    hands.scale(1.4, 0.55, 0.9);
+    hands.translate(0, 0.92, 0.34);
+    goldParts.push(hands);
+
+    const bHead = new THREE.SphereGeometry(0.3, 12, 10);
+    bHead.scale(0.95, 1.08, 0.98);
+    bHead.translate(0, 1.98, 0.02);
+    goldParts.push(bHead);
+
+    const ushnisha = new THREE.SphereGeometry(0.14, 9, 7);
+    ushnisha.translate(0, 2.28, 0.01);
+    goldParts.push(ushnisha);
+
+    for (const sx of [-1, 1]) {
+      const ear = new THREE.CapsuleGeometry(0.045, 0.18, 4, 6);
+      ear.translate(sx * 0.29, 1.89, 0.0);
+      goldParts.push(ear);
+    }
+
+    const mergedBuddha = safeMerge(goldParts);
+    if (mergedBuddha) {
+      const bm = new THREE.Mesh(this.trackGeo(mergedBuddha), this.goldMat);
+      bm.castShadow = true;
+      bm.receiveShadow = true;
+      buddhaGroup.add(bm);
+    }
+
+    const robeSash = new THREE.Mesh(
+      this.trackGeo(new THREE.TorusGeometry(0.46, 0.09, 6, 14)),
+      this.redLacquerMat,
+    );
+    robeSash.position.set(0.02, 1.24, 0.06);
+    robeSash.rotation.set(0.25, 0.18, 0.68);
+    buddhaGroup.add(robeSash);
+
+    // Golden halo ring (hào quang) + warm subtle backlight sprite
+    const haloRingMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#ffe07d',
+        emissive: '#f5b027',
+        emissiveIntensity: 0.95,
+        roughness: 0.25,
+        metalness: 0.78,
+      }),
+    );
+    const outerHaloGeo = new THREE.TorusGeometry(0.76, 0.045, 8, 28);
+    outerHaloGeo.translate(0, 1.98, -0.26);
+    const innerHaloGeo = new THREE.TorusGeometry(0.56, 0.024, 6, 24);
+    innerHaloGeo.translate(0, 1.98, -0.25);
+    const mergedHalo = safeMerge([outerHaloGeo, innerHaloGeo]);
+    if (mergedHalo) buddhaGroup.add(new THREE.Mesh(this.trackGeo(mergedHalo), haloRingMat));
+
+    const buddhaGlow = new THREE.Sprite(
+      this.trackMat(
+        new THREE.SpriteMaterial({
+          map: this.textures.glowSprite,
+          color: '#ffd670',
+          transparent: true,
+          opacity: 0.34,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      ),
+    );
+    buddhaGlow.position.set(0, 1.98, -0.32);
+    buddhaGlow.scale.setScalar(2.9);
+    buddhaGroup.add(buddhaGlow);
+    g.add(buddhaGroup);
 
     // Incense burner at INCENSE_POSITION (190, -110.8)
     const burner = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.56, 0.42, 0.72, 12)), this.bronzeMat);
@@ -2880,6 +3035,32 @@ export class WorldManager {
       const lz = 113 + i * 3.0;
       const ly = getTerrainHeight(204, lz) + 5.2;
       g.add(this.createHangingLantern(204 + (i % 2 === 0 ? -1.4 : 1.4), ly, lz, cols[i % cols.length], 0.78, 0.25, true));
+    }
+
+    // Warm Hội An dusk lantern glow clusters visible from across the central valley
+    const clusterCoords: Array<[number, number, number, string, number]> = [
+      [205, 7.6, 118, '#ffae42', 14.0],
+      [212, 8.2, 128, '#ff7e67', 12.0],
+      [115, 7.8, 110, '#ffc259', 13.0], // Chùa Cầu Hội An dusk beacon cluster
+      [196, 6.4, 112, '#fb923c', 10.5],
+    ];
+    for (const [cx, cyOff, cz, hex, scale] of clusterCoords) {
+      const halo = new THREE.Sprite(
+        this.trackMat(
+          new THREE.SpriteMaterial({
+            map: this.textures.glowSprite,
+            color: hex,
+            transparent: true,
+            opacity: 0.14,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          }),
+        ),
+      );
+      halo.position.set(cx, getTerrainHeight(cx, cz) + cyOff, cz);
+      halo.scale.setScalar(scale);
+      g.add(halo);
+      this.duskClusterHalos.push(halo);
     }
     this.root.add(g);
   }
@@ -3251,15 +3432,34 @@ export class WorldManager {
       halo.scale.setScalar(1.1);
       g.add(halo);
 
-      const wy = getWalkableHeight(lm.waystonePos.x, lm.waystonePos.z);
-      g.position.set(lm.waystonePos.x, wy, lm.waystonePos.z);
-      g.rotation.y = Math.atan2(lm.position.x - lm.waystonePos.x, lm.position.z - lm.waystonePos.z);
+      // Offset Vịnh Biển Ngọc waystone cleanly off the coastal pier centerline!
+      const wx = lm.id === 'vinh_bien_ngoc' ? lm.waystonePos.x + 2.15 : lm.waystonePos.x;
+      const wz = lm.waystonePos.z;
+      const wy = getWalkableHeight(wx, wz);
+      g.position.set(wx, wy, wz);
+      g.rotation.y = Math.atan2(lm.position.x - wx, lm.position.z - wz);
       this.root.add(g);
+
+      // Expansion 3.5: Solid collider for EVERY waystone (24/24)
+      this.collisionWorld.addCircle(
+        `col_waystone_${lm.id}`,
+        wx,
+        wz,
+        0.82,
+        'waystone',
+      );
+      this.contactShadowPositions.push({
+        x: wx,
+        y: wy + 0.03,
+        z: wz,
+        sx: 2.1,
+        sz: 1.7,
+      });
 
       this.waystones.push({
         landmarkId: lm.id,
         nameVi: lm.nameVi,
-        position: { x: lm.waystonePos.x, y: wy + 1.1, z: lm.waystonePos.z },
+        position: { x: wx, y: wy + 1.1, z: wz },
         runeMat,
         haloMat,
         capLightMat,
@@ -3314,6 +3514,14 @@ export class WorldManager {
 
     for (const seat of SEAT_SPOTS) {
       const by = getWalkableHeight(seat.position.x, seat.position.z);
+      // Expansion 3.5: Small solid collider on every seat (reachable from outside!)
+      this.collisionWorld.addCircle(
+        `col_seat_${seat.id}`,
+        seat.position.x,
+        seat.position.z,
+        seat.seatType === 'bench' ? 0.52 : 0.42,
+        'seat',
+      );
       if (seat.seatType === 'cushion') {
         const body = new THREE.CylinderGeometry(0.56, 0.62, 0.18, 14);
         body.translate(seat.position.x, by + 0.09, seat.position.z);
@@ -3346,6 +3554,517 @@ export class WorldManager {
       const mesh = new THREE.Mesh(this.trackGeo(ms), this.mossStoneMat);
       mesh.receiveShadow = true;
       this.root.add(mesh);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Expansion 3.5 ("Thổi Hồn"): Full Prop Colliders, Market-Day Merchant Stall,
+  // Fishing Spot Props, Performance Stages, Distant Smoke Beacons, Contact
+  // Shadows & Pooled Rain Water Ripples
+  // ---------------------------------------------------------------------------
+
+  private registerAdditionalPropColliders(): void {
+    // Bell frame (Đại Hồng Chung): bronze bell center + 4 corner pillars (rotated -0.4 rad)
+    this.collisionWorld.addCircle('col_bell_center', BELL_POSITION.x, BELL_POSITION.z, 0.92, 'prop');
+    const bellCos = Math.cos(-0.4);
+    const bellSin = Math.sin(-0.4);
+    let bp = 0;
+    for (const sx of [-1.6, 1.6]) {
+      for (const sz of [-1.6, 1.6]) {
+        const px = BELL_POSITION.x + sx * bellCos + sz * bellSin;
+        const pz = BELL_POSITION.z - sx * bellSin + sz * bellCos;
+        this.collisionWorld.addCircle(`col_bell_pillar_${bp++}`, px, pz, 0.28, 'prop');
+      }
+    }
+
+    // Beacon plinth (Đài Vọng Cổ)
+    this.collisionWorld.addCircle(
+      'col_summit_beacon',
+      BEACON_POSITION.x,
+      BEACON_POSITION.z,
+      1.55,
+      'prop',
+    );
+
+    // Wharf lantern posts (Bến Đò Chiều)
+    for (const lp of WHARF_LANTERN_POSITIONS) {
+      this.collisionWorld.addCircle(`col_${lp.id}`, lp.position.x, lp.position.z, 0.28, 'prop');
+    }
+
+    // Sông Hương wharf lantern posts
+    const huongPosts: Array<[number, number]> = [
+      [62, 82.8],
+      [62, 87.2],
+      [74, 82.8],
+      [74, 87.2],
+    ];
+    huongPosts.forEach(([px, pz], i) => {
+      this.collisionWorld.addCircle(`col_huong_lantern_post_${i}`, px, pz, 0.26, 'prop');
+    });
+
+    // Coastal pier lantern bollards (Vịnh Biển Ngọc)
+    let cb = 0;
+    for (const lz of [394, 412, 430]) {
+      for (const sx of [-2.5, 2.5]) {
+        this.collisionWorld.addCircle(`col_coast_bollard_${cb++}`, 40 + sx, lz, 0.26, 'prop');
+      }
+    }
+
+    // Stone lanterns at village, Miếu Cổ, Nhà Rường
+    const stoneLanterns: Array<[number, number]> = [
+      [7, -242],
+      [-9, -238],
+      [MIEU_CO_INTERIOR_SPEC.center.x - 3.6, MIEU_CO_INTERIOR_SPEC.center.z + 6.2],
+      [MIEU_CO_INTERIOR_SPEC.center.x + 4.8, MIEU_CO_INTERIOR_SPEC.center.z + 4.8],
+      [NHA_RUONG_INTERIOR_SPEC.center.x - 4.0, NHA_RUONG_INTERIOR_SPEC.center.z + 7.2],
+      [NHA_RUONG_INTERIOR_SPEC.center.x + 4.0, NHA_RUONG_INTERIOR_SPEC.center.z + 7.2],
+    ];
+    stoneLanterns.forEach(([lx, lz], i) => {
+      this.collisionWorld.addCircle(`col_stone_lantern_${i}`, lx, lz, 0.42, 'prop');
+    });
+
+    // Village swing frame (Đánh Đu) — 4 A-frame leg posts rotated 0.2 rad
+    const swingSpot = MINIGAME_POSITIONS[2].position;
+    const swCos = Math.cos(0.2);
+    const swSin = Math.sin(0.2);
+    let sl = 0;
+    for (const sx of [-1.4, 1.4]) {
+      for (const sz of [-1.0, 1.0]) {
+        const px = swingSpot.x + sx * swCos + sz * swSin;
+        const pz = swingSpot.z - sx * swSin + sz * swCos;
+        this.collisionWorld.addCircle(`col_swing_leg_${sl++}`, px, pz, 0.26, 'prop');
+      }
+    }
+
+    // Cook hearths (all 4 COOK_POSITIONS)
+    this.collisionWorld.addCircle(
+      'col_cook_quan_tro',
+      COOK_POSITIONS[0].position.x,
+      COOK_POSITIONS[0].position.z,
+      0.78,
+      'interior_prop',
+    );
+    this.collisionWorld.addCircle(
+      'col_cook_lang_an_yen',
+      COOK_POSITIONS[1].position.x,
+      COOK_POSITIONS[1].position.z,
+      0.46,
+      'interior_prop',
+    );
+    this.collisionWorld.addCircle(
+      'col_cook_cho_noi',
+      COOK_POSITIONS[2].position.x,
+      COOK_POSITIONS[2].position.z,
+      0.55,
+      'prop',
+    );
+    this.collisionWorld.addCircle(
+      'col_cook_lang_nha_la',
+      COOK_POSITIONS[3].position.x,
+      COOK_POSITIONS[3].position.z,
+      0.55,
+      'prop',
+    );
+
+    // Fortune stands (FORTUNE_POSITIONS[1] exterior & [2] interior; [0] sits on dinh altar)
+    this.collisionWorld.addCircle(
+      'col_fortune_chua_co',
+      FORTUNE_POSITIONS[1].position.x,
+      FORTUNE_POSITIONS[1].position.z,
+      0.52,
+      'prop',
+    );
+    this.collisionWorld.addCircle(
+      'col_fortune_mieu_co',
+      FORTUNE_POSITIONS[2].position.x,
+      FORTUNE_POSITIONS[2].position.z,
+      0.34,
+      'interior_prop',
+    );
+
+    // Dice tables (Quán Trọ interior & Làng An Yên courtyard)
+    this.collisionWorld.addBox(
+      'col_dice_table_inn',
+      MINIGAME_POSITIONS[0].position.x,
+      MINIGAME_POSITIONS[0].position.z,
+      0.82,
+      0.62,
+      0,
+      'interior_prop',
+    );
+    this.collisionWorld.addBox(
+      'col_dice_table_village',
+      MINIGAME_POSITIONS[1].position.x,
+      MINIGAME_POSITIONS[1].position.z,
+      0.78,
+      0.58,
+      0.35,
+      'prop',
+    );
+
+    // Floating market dock hut (72, 286) & Bát Tràng house (240, -261)
+    this.collisionWorld.addBox('col_floating_market_hut', 72, 286, 2.3, 1.8, -Math.PI * 0.42, 'building');
+    this.collisionWorld.addBox('col_bat_trang_house', 240, -261, 2.9, 2.2, 0.15, 'building');
+
+    // Beach thatch umbrellas (poles)
+    const umbrellas: Array<[number, number]> = [
+      [20, 382],
+      [58, 381],
+      [74, 378],
+    ];
+    umbrellas.forEach(([ux, uz], i) => {
+      this.collisionWorld.addCircle(`col_beach_umbrella_${i}`, ux, uz, 0.28, 'prop');
+    });
+
+    // Trạm Dịch parked ox-cart
+    this.collisionWorld.addCircle('col_tram_dich_cart', -173, 330, 1.45, 'prop');
+
+    // Hải Vân Quan right gate pillar (-229, 138)
+    this.collisionWorld.addCircle('col_hai_van_pillar_r', -229, 138, 2.0, 'prop');
+
+    // Decorative moored boats (kept clear of boatSpawnPos at docks!)
+    const mooredSampans: Array<[number, number, number]> = [
+      [81, -308, 1.3],
+      [78, -320, 1.3],
+      [83, -327, 1.3],
+      [38, 282, 1.3],
+      [29, 291, 1.3],
+      [44, 298, 1.3],
+      [34, 308, 1.3],
+      [49, 285, 1.3],
+      [25, 424, 1.85],
+      [56, 430, 1.85],
+      [42, 466, 1.85],
+    ];
+    mooredSampans.forEach(([bx, bz, br], i) => {
+      this.collisionWorld.addCircle(`col_moored_boat_${i}`, bx, bz, br, 'boat');
+    });
+  }
+
+  /** Mysterious ornate red-gold & jade merchant canopy stall — visible ONLY on Market Days / Rằm! */
+  private buildMarketMerchantStall(): void {
+    const g = new THREE.Group();
+    g.name = 'mysterious_market_merchant_stall';
+    const mx = MARKET_MERCHANT_POS.x;
+    const mz = MARKET_MERCHANT_POS.z;
+    const by = getWalkableHeight(mx, mz);
+
+    const jadeSilkMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: '#1b6f63', roughness: 0.62, metalness: 0.08 }),
+    );
+    const goldTrimMat = this.goldMat;
+
+    // Platform base
+    const rug = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.8, 0.14, 2.6)), this.redLacquerMat);
+    rug.position.y = 0.07;
+    rug.receiveShadow = true;
+    g.add(rug);
+
+    // Ornate carved counter
+    const counter = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.8, 0.88, 0.95)), this.darkWoodMat);
+    counter.position.set(0, 0.52, -0.3);
+    counter.castShadow = true;
+    counter.receiveShadow = true;
+    g.add(counter);
+    const runner = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.9, 0.08, 1.04)), goldTrimMat);
+    runner.position.set(0, 0.96, -0.3);
+    g.add(runner);
+
+    // Rare treasure jars & lacquer chest on counter
+    const chest = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.62, 0.4, 0.42)), this.redLacquerMat);
+    chest.position.set(-0.78, 1.2, -0.3);
+    const jar = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.18, 0.14, 0.46, 10)), this.cobaltMat);
+    jar.position.set(0.65, 1.23, -0.3);
+    g.add(chest, jar);
+
+    // 4 gold-trimmed red lacquer posts
+    for (const sx of [-1.72, 1.72]) {
+      for (const sz of [-1.1, 1.1]) {
+        const post = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.08, 0.095, 2.95, 8)), this.redLacquerMat);
+        post.position.set(sx, 1.5, sz);
+        g.add(post);
+      }
+    }
+
+    // Layered red-gold & jade pagoda canopy awning
+    const canopy = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(2.75, 1.1, 4)), jadeSilkMat);
+    canopy.rotation.y = Math.PI / 4;
+    canopy.scale.set(1.22, 0.92, 0.88);
+    canopy.position.y = 3.4;
+    canopy.castShadow = true;
+    g.add(canopy);
+    const apex = new THREE.Mesh(this.trackGeo(new THREE.OctahedronGeometry(0.24, 0)), goldTrimMat);
+    apex.position.y = 4.02;
+    g.add(apex);
+
+    // Hanging golden/jade lanterns
+    g.add(this.createHangingLantern(-1.6, 2.68, 1.05, '#ffd166', 0.78, 0.25, true));
+    g.add(this.createHangingLantern(1.6, 2.68, 1.05, '#34d399', 0.78, 0.25, true));
+
+    g.position.set(mx, by, mz);
+    g.rotation.y = -0.32;
+    this.marketMerchantGroup = g;
+    this.root.add(g);
+
+    this.syncMarketMerchantVisibility(this.store.getSnapshot().isMarketMerchantActive);
+  }
+
+  private syncMarketMerchantVisibility(active: boolean): void {
+    this.marketMerchantActive = active;
+    if (this.marketMerchantGroup) {
+      this.marketMerchantGroup.visible = active;
+    }
+    if (active) {
+      this.collisionWorld.addBox(
+        'col_market_merchant_stall',
+        MARKET_MERCHANT_POS.x,
+        MARKET_MERCHANT_POS.z,
+        1.65,
+        0.95,
+        -0.32,
+        'market_stall',
+      );
+    } else {
+      this.collisionWorld.removeById('col_market_merchant_stall');
+    }
+  }
+
+  isMarketMerchantVisible(): boolean {
+    return this.marketMerchantActive;
+  }
+
+  /** Subtle fishing spot props (wooden rod rack + woven bamboo basket) offset beside each spot. */
+  private buildFishingSpotProps(): void {
+    const basketParts: THREE.BufferGeometry[] = [];
+    const poleParts: THREE.BufferGeometry[] = [];
+
+    for (const fs of FISHING_SPOTS) {
+      const sideX = -Math.sin(fs.facingYaw + Math.PI * 0.5);
+      const sideZ = -Math.cos(fs.facingYaw + Math.PI * 0.5);
+      const px = fs.position.x + sideX * 1.15;
+      const pz = fs.position.z + sideZ * 1.15;
+      const py = getWalkableHeight(px, pz);
+
+      const b = new THREE.CylinderGeometry(0.24, 0.18, 0.34, 8);
+      b.translate(px, py + 0.17, pz);
+      basketParts.push(b);
+
+      const r = new THREE.CylinderGeometry(0.025, 0.035, 2.4, 5);
+      r.rotateZ(-0.35);
+      r.rotateX(0.25);
+      r.rotateY(fs.facingYaw);
+      r.translate(px + Math.cos(fs.facingYaw) * 0.18, py + 1.05, pz - Math.sin(fs.facingYaw) * 0.18);
+      poleParts.push(r);
+    }
+    const mb = safeMerge(basketParts);
+    if (mb) this.root.add(new THREE.Mesh(this.trackGeo(mb), this.thatchMat));
+    const mp = safeMerge(poleParts);
+    if (mp) this.root.add(new THREE.Mesh(this.trackGeo(mp), this.bambooMat));
+  }
+
+  /** Cultural folk performance stages (woven mat + corner lantern + instrument stand). */
+  private buildPerformanceStageProps(): void {
+    const matStraw = this.trackMat(new THREE.MeshStandardMaterial({ color: '#c49d56', roughness: 0.92 }));
+    const rugParts: THREE.BufferGeometry[] = [];
+    const wovenParts: THREE.BufferGeometry[] = [];
+    const standParts: THREE.BufferGeometry[] = [];
+    const bodyParts: THREE.BufferGeometry[] = [];
+    const g = new THREE.Group();
+    g.name = 'performance_stage_props';
+
+    for (const st of PERFORMANCE_STAGES) {
+      const by = getWalkableHeight(st.position.x, st.position.z);
+      const cos = Math.cos(st.facingYaw);
+      const sin = Math.sin(st.facingYaw);
+
+      const rug = new THREE.BoxGeometry(3.2, 0.08, 2.4);
+      rug.rotateY(st.facingYaw);
+      rug.translate(st.position.x, by + 0.04, st.position.z);
+      rugParts.push(rug);
+
+      const woven = new THREE.BoxGeometry(2.85, 0.09, 2.05);
+      woven.rotateY(st.facingYaw);
+      woven.translate(st.position.x, by + 0.045, st.position.z);
+      wovenParts.push(woven);
+
+      const sx = st.position.x + 1.05 * cos - 0.75 * sin;
+      const sz = st.position.z - 1.05 * sin - 0.75 * cos;
+      const stand = new THREE.CylinderGeometry(0.1, 0.16, 0.72, 6);
+      stand.translate(sx, by + 0.36, sz);
+      standParts.push(stand);
+
+      const body = new THREE.CylinderGeometry(0.24, 0.24, 0.09, 12);
+      body.rotateX(Math.PI / 2);
+      body.rotateY(st.facingYaw);
+      body.translate(sx, by + 0.88, sz);
+      bodyParts.push(body);
+
+      const lx = st.position.x - 1.35 * cos - 0.95 * sin;
+      const lz = st.position.z + 1.35 * sin - 0.95 * cos;
+      g.add(this.createHangingLantern(lx, by + 1.4, lz, '#ffbe5c', 0.65, 0.18, true));
+    }
+    const mr = safeMerge(rugParts);
+    if (mr) g.add(new THREE.Mesh(this.trackGeo(mr), this.redLacquerMat));
+    const mw = safeMerge(wovenParts);
+    if (mw) g.add(new THREE.Mesh(this.trackGeo(mw), matStraw));
+    const ms = safeMerge(standParts);
+    if (ms) g.add(new THREE.Mesh(this.trackGeo(ms), this.darkWoodMat));
+    const mb = safeMerge(bodyParts);
+    if (mb) g.add(new THREE.Mesh(this.trackGeo(mb), this.goldMat));
+    this.root.add(g);
+  }
+
+  /** Exterior hearths at COOK_POSITIONS[2,3] + tall gentle rising kitchen smoke plumes visible from afar! */
+  private buildCookingHearthBeacons(): void {
+    const g = new THREE.Group();
+    g.name = 'cooking_hearth_beacons';
+
+    // Visible rustic outdoor hearths at Chợ Nổi & Làng Nhà Lá
+    for (const idx of [2, 3]) {
+      const cp = COOK_POSITIONS[idx].position;
+      const by = getWalkableHeight(cp.x, cp.z);
+      const base = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.52, 0.6, 0.56, 10)), this.stoneMat);
+      base.position.set(cp.x, by + 0.28, cp.z);
+      const pot = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.28, 9, 7)), this.bronzeMat);
+      pot.scale.set(1.08, 0.75, 1.08);
+      pot.position.set(cp.x, by + 0.7, cp.z);
+      g.add(base, pot);
+    }
+    this.root.add(g);
+
+    // Tall gentle rising kitchen smoke plumes above all 4 inns/hearths for diegetic sight-navigation!
+    const beaconSpecs: Array<{ x: number; y: number; z: number; maxScale: number; opacity: number }> = [
+      { x: COOK_POSITIONS[0].position.x, y: INN_INTERIOR_SPEC.ceilingY + 2.2, z: COOK_POSITIONS[0].position.z, maxScale: 6.2, opacity: 0.24 },
+      { x: COOK_POSITIONS[1].position.x, y: TEA_HOUSE_INTERIOR_SPEC.ceilingY + 1.8, z: COOK_POSITIONS[1].position.z, maxScale: 5.5, opacity: 0.22 },
+      { x: COOK_POSITIONS[2].position.x, y: getWalkableHeight(COOK_POSITIONS[2].position.x, COOK_POSITIONS[2].position.z) + 1.2, z: COOK_POSITIONS[2].position.z, maxScale: 5.0, opacity: 0.22 },
+      { x: COOK_POSITIONS[3].position.x, y: getWalkableHeight(COOK_POSITIONS[3].position.x, COOK_POSITIONS[3].position.z) + 1.2, z: COOK_POSITIONS[3].position.z, maxScale: 5.0, opacity: 0.22 },
+    ];
+    for (const bs of beaconSpecs) {
+      const origin = new THREE.Vector3(bs.x, bs.y, bs.z);
+      for (let i = 0; i < 4; i++) {
+        const sp = new THREE.Sprite(
+          this.trackMat(
+            new THREE.SpriteMaterial({
+              map: this.textures.smokeSprite,
+              color: '#ebe4d6',
+              transparent: true,
+              opacity: bs.opacity,
+              depthWrite: false,
+            }),
+          ),
+        );
+        sp.position.copy(origin);
+        this.root.add(sp);
+        this.smokePuffs.push({
+          sprite: sp,
+          origin: origin.clone(),
+          age: i * 1.4,
+          life: 5.6,
+          driftX: 0.65,
+          driftZ: -0.35,
+          maxScale: bs.maxScale,
+          baseOpacity: bs.opacity,
+        });
+      }
+    }
+  }
+
+  /** Single InstancedMesh of subtle soft contact shadow discs under landmarks, stalls & props (1 draw call!). */
+  private buildContactShadowDiscs(): void {
+    const size = 64;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const grad = ctx.createRadialGradient(size / 2, size / 2, 2, size / 2, size / 2, size / 2);
+      grad.addColorStop(0, 'rgba(18, 22, 16, 0.48)');
+      grad.addColorStop(0.55, 'rgba(18, 22, 16, 0.2)');
+      grad.addColorStop(1, 'rgba(18, 22, 16, 0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, size, size);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    this.disposables.push(tex);
+
+    // Add major static props & stalls to contact shadow list
+    const extras: Array<[number, number, number, number]> = [
+      [161, -197, 6.4, 4.2], // market stall ne
+      [162, -185, 6.4, 4.2], // market stall se
+      [147, -203, 6.8, 4.2], // market stall n
+      [141, -178, 6.4, 4.0], // market stall s
+      [DRUM_POSITION.x, DRUM_POSITION.z, 3.6, 3.6],
+      [WELL_POSITION.x, WELL_POSITION.z, 3.5, 3.5],
+      [BELL_POSITION.x, BELL_POSITION.z, 5.2, 5.2],
+      [BEACON_POSITION.x, BEACON_POSITION.z, 4.2, 4.2],
+      [175, -112, 4.2, 4.2], // temple stupa
+      [-173, 330, 3.4, 4.2], // tram dich cart
+      [20, 382, 4.8, 4.8], // beach umbrella 1
+      [58, 381, 4.8, 4.8], // beach umbrella 2
+      [74, 378, 4.8, 4.8], // beach umbrella 3
+      [11, -237, 8.2, 8.2], // village banyan
+      [-68, -257, 8.0, 8.0], // dinh banyan
+      [-211, -8, 6.2, 6.2], // grand peach tree
+    ];
+    for (const [x, z, sx, sz] of extras) {
+      this.contactShadowPositions.push({ x, y: getWalkableHeight(x, z) + 0.04, z, sx, sz });
+    }
+
+    if (this.contactShadowPositions.length === 0) return;
+    const geo = this.trackGeo(new THREE.PlaneGeometry(1, 1));
+    geo.rotateX(-Math.PI / 2);
+    const mat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        map: tex,
+        transparent: true,
+        opacity: 0.72,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+      }),
+    );
+    const mesh = new THREE.InstancedMesh(geo, mat, this.contactShadowPositions.length);
+    mesh.name = 'prop_contact_shadows';
+    const dummy = new THREE.Object3D();
+    this.contactShadowPositions.forEach((p, i) => {
+      dummy.position.set(p.x, p.y, p.z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(p.sx, 1, p.sz);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    this.root.add(mesh);
+    this.instancedGroupsCount++;
+  }
+
+  /** Pooled rain droplet ripple rings on rivers & coastal bay around the player. */
+  private buildRainRipplePool(): void {
+    const count = 18;
+    for (let i = 0; i < count; i++) {
+      const mat = this.trackMat(
+        new THREE.MeshBasicMaterial({
+          color: '#e6f7fa',
+          transparent: true,
+          opacity: 0.0,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        }),
+      );
+      const mesh = new THREE.Mesh(this.rainRippleGeo, mat);
+      mesh.visible = false;
+      this.root.add(mesh);
+      this.rainRipples.push({
+        mesh,
+        mat,
+        x: 0,
+        z: 0,
+        age: 1.0,
+        life: 0.9,
+        maxScale: 3.2,
+      });
     }
   }
 
@@ -3727,6 +4446,7 @@ export class WorldManager {
     for (const wl of this.wharfLanterns) wl.lit = litSet.has(wl.id);
     this.beaconLit = snap.beaconLit;
     this.relicFound = snap.relicsFoundCount > 0;
+    this.syncMarketMerchantVisibility(snap.isMarketMerchantActive);
   }
 
   // ---------------------------------------------------------------------------
@@ -3805,6 +4525,12 @@ export class WorldManager {
     }
     for (const dk of DOCK_POSITIONS) {
       anchors.push({ id: dk.id, kind: 'dock', labelVi: dk.labelVi, subLabelVi: 'Hạ thủy thuyền / xuồng du ngoạn', position: { ...dk.position }, maxDist: 4.5, available: true });
+    }
+    for (const fs of FISHING_SPOTS) {
+      anchors.push({ id: fs.id, kind: 'fishing_spot', labelVi: fs.labelVi, subLabelVi: 'Buông cần câu cá thư giãn', position: { ...fs.position }, maxDist: 3.8, available: true });
+    }
+    for (const st of PERFORMANCE_STAGES) {
+      anchors.push({ id: st.id, kind: 'performance_stage', labelVi: st.labelVi, subLabelVi: `Nghe / biểu diễn ${st.instrumentVi}`, position: { ...st.position }, maxDist: 3.8, available: true });
     }
     for (const seat of SEAT_SPOTS) {
       anchors.push({ id: seat.id, kind: 'seat', labelVi: seat.labelVi, subLabelVi: seat.subLabelVi ?? 'Ngồi nghỉ ngơi thư giãn', position: { x: seat.position.x, y: seat.position.y + 0.55, z: seat.position.z }, maxDist: seat.interior ? 2.6 : 3.2, available: true });
@@ -3923,6 +4649,76 @@ export class WorldManager {
         );
       }
       attr.needsUpdate = true;
+    }
+
+    // Auto temple bell chime at dawn (05:30) and dusk (18:00) crossings
+    if (this.lastTimeHour >= 0) {
+      const prevH = this.lastTimeHour;
+      const currH = timeState.hour;
+      const deltaH = currH - prevH;
+      if (deltaH > 0 && deltaH < 1.0) {
+        if ((prevH < 5.5 && currH >= 5.5) || (prevH < 18.0 && currH >= 18.0)) {
+          this.triggerBellRing();
+        }
+      }
+    }
+    this.lastTimeHour = timeState.hour;
+
+    // Mysterious Market-Day Merchant Stall visibility sync
+    const merchantShouldShow = calendarWeather
+      ? Boolean(calendarWeather.isMarketDay || calendarWeather.festival === 'ram_thang_bay')
+      : this.store.getSnapshot().isMarketMerchantActive;
+    if (merchantShouldShow !== this.marketMerchantActive) {
+      this.syncMarketMerchantVisibility(merchantShouldShow);
+    }
+
+    // Hội An dusk lantern glow clusters
+    for (let i = 0; i < this.duskClusterHalos.length; i++) {
+      const halo = this.duskClusterHalos[i];
+      const flicker = 0.9 + Math.sin(elapsedSec * 1.9 + i * 1.4) * 0.1;
+      (halo.material as THREE.SpriteMaterial).opacity = (0.04 + nf * 0.34) * flicker;
+    }
+
+    // Pooled rain droplet ripples on river/bay surface around player
+    const isRaining = calendarWeather?.weather === 'rain' || calendarWeather?.weather === 'flood';
+    if (isRaining) {
+      this.rainRippleSpawnTimer -= dt;
+      if (this.rainRippleSpawnTimer <= 0) {
+        this.rainRippleSpawnTimer = 0.045;
+        const slot = this.rainRipples.find((r) => r.age >= r.life);
+        if (slot) {
+          for (let attempt = 0; attempt < 5; attempt++) {
+            const ang = Math.random() * Math.PI * 2;
+            const rad = 2.0 + Math.random() * 20.0;
+            const rx = playerPos.x + Math.cos(ang) * rad;
+            const rz = playerPos.z + Math.sin(ang) * rad;
+            if (getTerrainHeight(rx, rz) < this.currentWaterLevel - 0.06) {
+              slot.x = rx;
+              slot.z = rz;
+              slot.age = 0;
+              slot.life = 0.65 + Math.random() * 0.45;
+              slot.maxScale = 2.4 + Math.random() * 2.2;
+              break;
+            }
+          }
+        }
+      }
+    }
+    for (const rr of this.rainRipples) {
+      if (rr.age < rr.life) {
+        rr.age += dt;
+        const p = rr.age / rr.life;
+        if (p >= 1) {
+          rr.mesh.visible = false;
+        } else {
+          rr.mesh.visible = true;
+          rr.mesh.position.set(rr.x, this.currentWaterLevel + 0.045, rr.z);
+          rr.mesh.scale.setScalar(0.5 + p * rr.maxScale);
+          rr.mat.opacity = (1 - p) * 0.52;
+        }
+      } else {
+        rr.mesh.visible = false;
+      }
     }
 
     // Lanterns

@@ -1,11 +1,13 @@
 import type {
   ActivityModalKind,
+  AffinityTier,
   AudioCueName,
   AudioSettings,
   CalendarWeatherState,
   CameraViewMode,
   CollectibleKind,
   DialogueViewState,
+  FishingState,
   FortuneSlip,
   GameStateSnapshot,
   GearId,
@@ -13,11 +15,13 @@ import type {
   ModalKind,
   NpcBubbleEvent,
   NpcId,
+  PlayerActionKind,
   QuestId,
   QuestProgress,
   QuestStatus,
   RecipeId,
   RegionalMusicStyle,
+  RoadEventState,
   TimeOfDayState,
   ToastEvent,
   TradeGoodId,
@@ -92,6 +96,21 @@ export interface GameEventMap {
     messageVi: string;
   };
   'photo:taken': { totalPhotos: number };
+  // Expansion 3.5: Thổi Hồn events
+  'player:action_anim': { kind: PlayerActionKind; durationSec: number };
+  'wildlife:startled': { kind: 'chicken' | 'duck' | 'stork'; pos: Vec3 };
+  'road_event:shown': { event: RoadEventState };
+  'road_event:resolved': { eventId: string; choiceId: string };
+  'road_event:cleared': void;
+  'npc:affinity_changed': { npcId: NpcId; score: number; tier: AffinityTier; delta: number };
+  'sketch:captured': { sketchId: string; landmarkId: LandmarkId; titleVi: string };
+  'fishing:state_changed': { state: FishingState; messageVi?: string };
+  'music:moment': {
+    reason: 'discovery' | 'sit' | 'dusk_dawn' | 'elevation' | 'performance' | 'sketch';
+    style?: RegionalMusicStyle;
+  };
+  'hud:visibility_changed': { hidden: boolean };
+  'quest:tracked_changed': { questId: QuestId | null };
 }
 
 export type EventHandler<TPayload> = (payload: TPayload) => void;
@@ -120,12 +139,17 @@ export class EventBus<TEvents extends object = GameEventMap> {
     }
   }
 
-  emit<K extends keyof TEvents>(event: K, payload: TEvents[K]): void {
+  emit<K extends keyof TEvents>(
+    ...args: TEvents[K] extends void
+      ? [event: K, payload?: void]
+      : [event: K, payload: TEvents[K]]
+  ): void {
+    const [event, payload] = args;
     const set = this.listeners.get(event);
     if (!set || set.size === 0) return;
     const snapshot = Array.from(set);
     for (const handler of snapshot) {
-      (handler as EventHandler<TEvents[K]>)(payload);
+      (handler as EventHandler<TEvents[K]>)(payload as TEvents[K]);
     }
   }
 

@@ -2734,3 +2734,701 @@
     font-size: 12px;
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Expansion 3.5: Thổi Hồn — Diegetic HUD, Watercolor Gallery & Games  */
+/* ------------------------------------------------------------------ */
+
+/* [H] Hide HUD Mode */
+.lk-hud-hidden .lk-hud-chrome,
+.lk-hud-hidden .lk-npc-bubbles-layer,
+.lk-hud-hidden .lk-quest-guides-layer,
+.lk-hud-hidden .lk-toast-stack {
+  opacity: 0;
+  pointer-events: none !important;
+}
+
+.lk-hud-hidden-badge {
+  position: absolute;
+  bottom: 14px;
+  right: 16px;
+  z-index: 35;
+  padding: 5px 11px;
+  border-radius: var(--lk-radius-pill);
+  background: rgba(18, 24, 21, 0.52);
+  border: 1px solid rgba(224, 180, 84, 0.36);
+  color: rgba(246, 238, 220, 0.88);
+  font-family: var(--lk-font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  pointer-events: auto;
+  backdrop-filter: blur(4px);
+  opacity: 0.68;
+  transition: opacity 150ms ease, background-color 150ms ease;
+}
+
+.lk-hud-hidden-badge:hover {
+  opacity: 1;
+  background: rgba(18, 24, 21, 0.86);
+}
+
+/* Stamina Buff Warm Amber Glow */
+.lk-stamina-fill.is-buffed {
+  background: linear-gradient(90deg, #c9922c 0%, #f5d26b 100%);
+  box-shadow: 0 0 8px rgba(245, 210, 107, 0.65);
+}
+
+/* Cozy "Dừng chân" Corner Strip */
+.lk-sitting-strip {
+  position: absolute;
+  bottom: 54px;
+  left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 14px;
+  border-radius: var(--lk-radius-md);
+  background: rgba(20, 26, 22, 0.82);
+  border: 1px solid rgba(224, 180, 84, 0.48);
+  color: #f6eedc;
+  box-shadow: var(--lk-shadow-soft);
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+  max-width: 280px;
+}
+
+.lk-modal-open .lk-sitting-strip,
+.lk-modal-open .lk-fishing-hud,
+.lk-modal-open .lk-road-event {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.lk-sitting-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  font-family: var(--lk-font-serif);
+  font-size: 14px;
+  color: var(--lk-gold-bright);
+}
+
+.lk-sitting-clock {
+  font-family: var(--lk-font-sans);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #e6dac2;
+  font-variant-numeric: tabular-nums;
+}
+
+.lk-sitting-note {
+  font-size: 11.5px;
+  color: #efe5cf;
+  line-height: 1.35;
+}
+
+/* Diegetic Centered Fishing Bobber Ring / Bite Pulse */
+.lk-fishing-hud {
+  position: absolute;
+  top: 56%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+  z-index: 18;
+}
+
+.lk-fishing-ring {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  border: 2px solid rgba(246, 238, 220, 0.68);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 14px rgba(18, 24, 21, 0.35);
+}
+
+.lk-fishing-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #f6eedc;
+}
+
+.lk-fishing-hud.is-waiting .lk-fishing-ring,
+.lk-fishing-hud.is-casting .lk-fishing-ring {
+  animation: lk-bobber-ripple 1.8s ease-in-out infinite;
+}
+
+.lk-fishing-hud.is-bite .lk-fishing-ring {
+  border-width: 3px;
+  border-color: #ffe26b;
+  background: rgba(245, 196, 66, 0.22);
+  box-shadow: 0 0 22px rgba(255, 220, 88, 0.85);
+  animation: lk-bite-pulse 0.45s ease-in-out infinite alternate;
+}
+
+.lk-fishing-hud.is-bite .lk-fishing-dot {
+  background: #ffe26b;
+  width: 13px;
+  height: 13px;
+}
+
+.lk-fishing-hud.is-caught .lk-fishing-ring {
+  border-color: #74d9b5;
+  background: rgba(40, 102, 82, 0.35);
+}
+
+.lk-fishing-label {
+  padding: 4px 12px;
+  border-radius: var(--lk-radius-pill);
+  background: rgba(18, 24, 21, 0.86);
+  border: 1px solid rgba(224, 180, 84, 0.45);
+  color: #f6eedc;
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+}
+
+.lk-fishing-hud.is-bite .lk-fishing-label {
+  background: rgba(58, 38, 8, 0.94);
+  border-color: #ffe26b;
+  color: #fff3b8;
+}
+
+@keyframes lk-bobber-ripple {
+  0%, 100% { transform: scale(0.94); opacity: 0.72; }
+  50% { transform: scale(1.06); opacity: 1; }
+}
+
+@keyframes lk-bite-pulse {
+  from { transform: scale(0.96); }
+  to { transform: scale(1.16); }
+}
+
+/* Non-blocking Bottom-Side Road Event Banner */
+.lk-road-event {
+  position: absolute;
+  bottom: 92px;
+  left: 16px;
+  max-width: 340px;
+  width: calc(100vw - 32px);
+  padding: 11px 14px;
+  border-radius: var(--lk-radius-md);
+  background: linear-gradient(165deg, rgba(249, 242, 226, 0.96) 0%, rgba(235, 221, 190, 0.95) 100%);
+  border: 1.5px solid var(--lk-border-gold);
+  box-shadow: var(--lk-shadow-deep);
+  color: var(--lk-ink);
+  pointer-events: auto;
+  z-index: 26;
+  animation: lk-card-rise 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.lk-road-event-title {
+  font-family: var(--lk-font-serif);
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--lk-cinnabar);
+  margin-bottom: 4px;
+}
+
+.lk-road-event-text {
+  font-size: 12.5px;
+  line-height: 1.42;
+  color: var(--lk-ink);
+  margin-bottom: 9px;
+}
+
+.lk-road-event-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+/* Dialogue Affinity 3-Tier Badge */
+.lk-dialogue-name-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.lk-affinity-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: var(--lk-radius-pill);
+  background: rgba(74, 61, 46, 0.1);
+  border: 1px solid var(--lk-border-ink);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--lk-ink-soft);
+}
+
+.lk-affinity-badge.is-tier-2 {
+  background: var(--lk-jade-tint);
+  border-color: rgba(40, 102, 82, 0.4);
+  color: var(--lk-jade);
+}
+
+.lk-affinity-badge.is-tier-3 {
+  background: var(--lk-cinnabar-tint);
+  border-color: rgba(158, 56, 40, 0.45);
+  color: var(--lk-cinnabar);
+}
+
+.lk-affinity-pips {
+  display: inline-flex;
+  gap: 2px;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.lk-affinity-pip {
+  color: rgba(74, 61, 46, 0.4);
+}
+
+.lk-affinity-pip.is-filled {
+  color: #b03a2a;
+}
+
+/* Rare Market Day Stall */
+.lk-rare-stall {
+  padding: 12px 14px;
+  border-radius: var(--lk-radius-md);
+  background: rgba(201, 146, 44, 0.11);
+  border: 1.5px dashed var(--lk-border-gold);
+}
+
+.lk-activity-card.is-rare-card {
+  background: rgba(255, 249, 232, 0.92);
+  border-color: var(--lk-border-gold);
+}
+
+.lk-trade-row.is-rare {
+  background: rgba(245, 214, 140, 0.18);
+}
+
+.lk-region-chip.is-rare-chip {
+  background: rgba(252, 240, 206, 0.9);
+  border-color: var(--lk-border-gold);
+}
+
+/* Bầu Cua Tôm Cá Board */
+.lk-baucua-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 6px 0;
+}
+
+.lk-baucua-board {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  width: 100%;
+  max-width: 540px;
+}
+
+.lk-baucua-cell {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 12px 10px;
+  border-radius: var(--lk-radius-md);
+  border: 1.5px solid var(--lk-border-ink);
+  background: rgba(255, 251, 242, 0.85);
+  color: var(--lk-ink);
+  cursor: pointer;
+  transition: transform 110ms ease, border-color 140ms ease, background-color 140ms ease;
+}
+
+.lk-baucua-cell:hover:not(:disabled) {
+  border-color: var(--lk-gold);
+  background: rgba(252, 242, 212, 0.95);
+  transform: translateY(-1px);
+}
+
+.lk-baucua-cell.is-bet {
+  border-color: var(--lk-jade);
+  background: rgba(40, 102, 82, 0.12);
+  box-shadow: inset 0 0 0 1px var(--lk-jade);
+}
+
+.lk-baucua-emoji {
+  font-size: 30px;
+  line-height: 1.1;
+}
+
+.lk-baucua-label {
+  font-family: var(--lk-font-serif);
+  font-size: 14.5px;
+  color: var(--lk-ink);
+}
+
+.lk-baucua-chip {
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: var(--lk-radius-pill);
+  background: rgba(74, 61, 46, 0.1);
+  color: var(--lk-ink-soft);
+}
+
+.lk-baucua-chip.is-active {
+  background: var(--lk-jade);
+  color: #fff8ea;
+}
+
+.lk-die-face.is-baucua {
+  width: 78px;
+  height: 78px;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+}
+
+.lk-die-emoji {
+  font-size: 34px;
+  line-height: 1;
+}
+
+.lk-die-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--lk-ink-soft);
+}
+
+.lk-baucua-breakdown {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 12px;
+  margin-top: 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.lk-baucua-breakdown .is-hit {
+  color: var(--lk-jade);
+}
+
+.lk-baucua-breakdown .is-miss {
+  color: var(--lk-cinnabar);
+}
+
+/* Cooking Ingredient Pills & 4s Fire-Control Minigame */
+.lk-activity-card.is-missing-req {
+  opacity: 0.86;
+  background: rgba(235, 224, 200, 0.56);
+}
+
+.lk-ing-req-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.lk-ing-pill {
+  padding: 2px 8px;
+  border-radius: var(--lk-radius-pill);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.lk-ing-pill.is-ok {
+  background: var(--lk-jade-tint);
+  color: var(--lk-jade);
+}
+
+.lk-ing-pill.is-missing {
+  background: var(--lk-cinnabar-tint);
+  color: var(--lk-cinnabar);
+}
+
+.lk-fire-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 0;
+}
+
+.lk-fire-timer-track {
+  width: 100%;
+  max-width: 480px;
+  height: 7px;
+  border-radius: var(--lk-radius-pill);
+  background: rgba(74, 61, 46, 0.16);
+  overflow: hidden;
+}
+
+.lk-fire-timer-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #9e3828 0%, #c9922c 100%);
+}
+
+.lk-fire-track {
+  position: relative;
+  width: 100%;
+  max-width: 480px;
+  height: 44px;
+  border-radius: var(--lk-radius-pill);
+  background: linear-gradient(90deg, #4b433b 0%, #8f6b32 45%, #8f3122 100%);
+  border: 2px solid var(--lk-border-gold);
+  cursor: pointer;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.lk-fire-sweet-zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: rgba(245, 206, 98, 0.5);
+  border-left: 2px solid #fff2b2;
+  border-right: 2px solid #fff2b2;
+}
+
+.lk-fire-cursor {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: #2b221a;
+  border: 2px solid #e6bc62;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+
+.lk-fire-cursor.is-sweet {
+  background: #c47a16;
+  border-color: #fff6cf;
+  box-shadow: 0 0 14px rgba(255, 212, 92, 0.85);
+}
+
+.lk-fire-cursor.is-hot {
+  background: #9e2d20;
+  border-color: #ffcfbd;
+}
+
+.lk-fire-quality-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  max-width: 480px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--lk-ink-soft);
+}
+
+.lk-fire-quality-row > span {
+  white-space: nowrap;
+}
+
+.lk-fire-status {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--lk-ink-soft);
+}
+
+.lk-fire-status.is-sweet {
+  color: var(--lk-jade);
+}
+
+.lk-fire-status.is-hot {
+  color: var(--lk-cinnabar);
+}
+
+.lk-fire-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.lk-fire-hold-btn {
+  min-width: 230px;
+  touch-action: none;
+}
+
+.lk-fire-hold-btn.is-holding {
+  background: var(--lk-cinnabar);
+  border-color: var(--lk-gold-bright);
+  transform: scale(0.98);
+}
+
+/* Watercolor Sketch Gallery & Lightbox */
+.lk-sketch-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 13px;
+}
+
+.lk-sketch-card {
+  padding: 10px;
+  border-radius: var(--lk-radius-md);
+  background: #f5ebd2;
+  border: 1px solid var(--lk-border-gold);
+  box-shadow: 0 4px 12px rgba(24, 18, 12, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lk-sketch-frame {
+  appearance: none;
+  padding: 0;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  border-radius: 6px;
+  border: 1px solid rgba(59, 42, 30, 0.35);
+  background: #e9dcc0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.lk-sketch-frame:disabled {
+  cursor: default;
+}
+
+.lk-sketch-frame.has-image:hover {
+  border-color: var(--lk-cinnabar);
+  box-shadow: 0 0 0 2px rgba(158, 56, 40, 0.25);
+}
+
+.lk-sketch-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.lk-sketch-placeholder {
+  font-family: var(--lk-font-serif);
+  font-style: italic;
+  font-size: 12.5px;
+  color: var(--lk-ink-muted);
+  padding: 10px;
+  text-align: center;
+}
+
+.lk-sketch-caption {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.lk-sketch-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(16, 12, 9, 0.84);
+  backdrop-filter: blur(5px);
+}
+
+.lk-sketch-lightbox-card {
+  max-width: min(820px, 94vw);
+  max-height: 92vh;
+  padding: 16px;
+  border-radius: var(--lk-radius-lg);
+  background: linear-gradient(170deg, #f8f0df 0%, #eadcb9 100%);
+  border: 2px solid var(--lk-border-gold);
+  box-shadow: var(--lk-shadow-deep);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.lk-sketch-lightbox-img {
+  max-width: 100%;
+  max-height: calc(92vh - 110px);
+  border-radius: 6px;
+  border: 1px solid rgba(59, 42, 30, 0.38);
+  display: block;
+  object-fit: contain;
+}
+
+.lk-sketch-lightbox-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.lk-sketch-lightbox-title {
+  font-family: var(--lk-font-serif);
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--lk-ink);
+}
+
+.lk-sketch-lightbox-sub {
+  font-size: 12.5px;
+  color: var(--lk-ink-soft);
+}
+
+.lk-sketch-lightbox-actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* Pause Quest Marker Mode Grid */
+.lk-marker-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+/* Responsive 1024x600 tweaks for Expansion 3.5 */
+@media (max-width: 1120px), (max-height: 650px) {
+  .lk-sitting-strip {
+    bottom: 44px;
+    padding: 7px 11px;
+    max-width: 240px;
+  }
+
+  .lk-road-event {
+    bottom: 82px;
+    max-width: 300px;
+    padding: 9px 12px;
+  }
+
+  .lk-baucua-board {
+    gap: 7px;
+  }
+
+  .lk-baucua-cell {
+    padding: 8px 6px;
+  }
+
+  .lk-die-face.is-baucua {
+    width: 66px;
+    height: 66px;
+  }
+}

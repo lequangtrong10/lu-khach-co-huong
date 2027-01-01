@@ -1,5 +1,6 @@
 import {
   ALL_GEAR_IDS,
+  ALL_INGREDIENT_IDS,
   ALL_RECIPE_IDS,
   ALL_TRADE_GOOD_IDS,
   ALL_VEHICLE_MODES,
@@ -14,11 +15,19 @@ import {
   type QuestStatus,
   type RecipeId,
   type RegionalMusicStyle,
+  type RegionZone,
   type TradeGoodId,
   type VehicleMode,
 } from '../types';
+import { getSketchImage } from '../systems/SketchCapture';
 import { COLLECTIBLES, LANDMARKS } from '../world/TerrainHeight';
-import { DEFAULT_GEAR_ITEMS, DEFAULT_RECIPES, DEFAULT_TRADE_GOODS } from './ActivityModal';
+import {
+  DEFAULT_GEAR_ITEMS,
+  DEFAULT_RARE_ITEMS,
+  DEFAULT_RECIPES,
+  DEFAULT_TRADE_GOODS,
+  INGREDIENT_LABELS_VI,
+} from './ActivityModal';
 
 export interface JournalModalCallbacks {
   onClose: () => void;
@@ -26,7 +35,7 @@ export interface JournalModalCallbacks {
   onSetMusicStyle?: (style: RegionalMusicStyle) => void;
 }
 
-type JournalTab = 'quests' | 'landmarks' | 'sketches' | 'inventory' | 'music';
+type JournalTab = 'quests' | 'landmarks' | 'sketches' | 'rumors' | 'inventory' | 'music';
 
 const STORY_NPC_NAMES: Record<string, string> = {
   bac_nam: 'Bác Năm',
@@ -51,6 +60,13 @@ const VEHICLE_LABELS_VI: Record<VehicleMode, string> = {
   ox_cart: 'Xe bò',
   sampan: 'Thuyền tam bản',
   sailboat: 'Thuyền buồm gỗ',
+};
+
+const REGION_LABEL_VI: Readonly<Record<RegionZone, string>> = {
+  north: 'Bắc Bộ',
+  central: 'Miền Trung',
+  south: 'Nam Bộ',
+  mountain: 'Miền Núi',
 };
 
 const MUSIC_STYLES: ReadonlyArray<{
@@ -82,12 +98,21 @@ const QUEST_STATUS_ORDER: Record<QuestStatus, number> = {
 const TRADE_GOOD_LABEL_MAP = new Map<TradeGoodId, string>(
   DEFAULT_TRADE_GOODS.map((g) => [g.id, g.nameVi]),
 );
+const RARE_ITEM_LABEL_MAP = new Map<string, string>(
+  DEFAULT_RARE_ITEMS.map((r) => [r.id, r.nameVi]),
+);
 const GEAR_LABEL_MAP = new Map<GearId, { name: string; effect: string }>(
   DEFAULT_GEAR_ITEMS.map((g) => [g.id, { name: g.nameVi, effect: g.effectVi }]),
 );
-const RECIPE_MAP = new Map<RecipeId, { name: string; restore: number }>(
-  DEFAULT_RECIPES.map((r) => [r.id, { name: r.nameVi, restore: r.staminaRestore }]),
+const RECIPE_MAP = new Map<RecipeId, { name: string; restore: number; buff?: string }>(
+  DEFAULT_RECIPES.map((r) => [r.id, { name: r.nameVi, restore: r.staminaRestore, buff: r.buffLabelVi }]),
 );
+
+function parseLandmarkIdFromSketchId(sketchId: string): string {
+  // Format: sketch_<landmarkId>_<timestamp>
+  const m = /^sketch_(.+)_\d+$/.exec(sketchId);
+  return m ? m[1] : sketchId;
+}
 
 function formatPlayTime(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
@@ -101,12 +126,66 @@ function formatPlayTime(sec: number): string {
   return `${mins} phút ${rem} giây`;
 }
 
+function downloadDataUrlAsPng(dataUrl: string, filename: string): void {
+  const img = new Image();
+  img.onload = () => {
+    try {
+      const c = document.createElement('canvas');
+      c.width = img.naturalWidth || img.width;
+      c.height = img.naturalHeight || img.height;
+      const ctx = c.getContext('2d');
+      if (ctx) {
+        ctx.drawImage(img, 0, 0);
+        const pngUrl = c.toDataURL('image/png');
+        const link = document.createElement('a');
+        link.href = pngUrl;
+        link.download = filename.endsWith('.png') ? filename : `${filename}.png`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        return;
+      }
+    } catch {
+      // Fall through to direct download
+    }
+    const link = document.createElement('a');
+    link.href = dataUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+  img.onerror = () => {
+    const link = document.createElement('a');
+    link.href = dataUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+  img.src = dataUrl;
+}
+
 export class JournalModal {
   readonly root: HTMLElement;
   private readonly callbacks: JournalModalCallbacks;
   private readonly bodyEl: HTMLElement;
   private readonly tabButtons = new Map<JournalTab, HTMLButtonElement>();
   private readonly closeBtn: HTMLButtonElement;
+
+  // Fullscreen watercolor sketch lightbox
+  private readonly lightboxEl: HTMLElement;
+  private readonly lightboxImg: HTMLImageElement;
+  private readonly lightboxTitle: HTMLElement;
+  private readonly lightboxSub: HTMLElement;
+  private readonly lightboxDownloadBtn: HTMLButtonElement;
+  private lightboxDataUrl = '';
+  private lightboxFilename = 'ky-hoa.png';
+  private lightboxOpen = false;
+
+  // In-session cache of fetched sketch dataURLs
+  private readonly sketchCache = new Map<string, string>();
+  private renderToken = 0;
 
   private activeTab: JournalTab = 'quests';
   private questDefs: readonly QuestDef[] = [];
@@ -126,7 +205,7 @@ export class JournalModal {
     this.root.setAttribute('aria-labelledby', 'lk-journal-title');
 
     this.root.addEventListener('click', (e) => {
-      if (e.target === this.root) {
+      if (e.target === this.root && !this.lightboxOpen) {
         this.callbacks.onClose();
       }
     });
@@ -146,7 +225,7 @@ export class JournalModal {
     title.textContent = 'Sổ Tay Dư Địa Chí';
     const subtitle = document.createElement('div');
     subtitle.className = 'lk-modal-subtitle';
-    subtitle.textContent = 'Nhiệm vụ, 24 địa danh, ký họa, ca dao, hành trang & âm nhạc ba miền';
+    subtitle.textContent = 'Nhiệm vụ, 24 địa danh, ký họa thủy mặc, tin đồn, hành trang & âm nhạc';
     titleWrap.append(title, subtitle);
     titleGroup.appendChild(titleWrap);
 
@@ -167,6 +246,7 @@ export class JournalModal {
       { id: 'quests', label: 'Nhiệm vụ' },
       { id: 'landmarks', label: 'Địa danh' },
       { id: 'sketches', label: 'Ký họa & Ca dao' },
+      { id: 'rumors', label: 'Tin đồn & Chuyện ẩn' },
       { id: 'inventory', label: 'Hành trang' },
       { id: 'music', label: 'Âm nhạc' },
     ];
@@ -191,11 +271,89 @@ export class JournalModal {
     this.bodyEl.setAttribute('role', 'tabpanel');
 
     panel.append(header, tabBar, this.bodyEl);
-    this.root.appendChild(panel);
+
+    // Lightbox overlay for fullscreen watercolor sketch viewing & PNG download
+    this.lightboxEl = document.createElement('div');
+    this.lightboxEl.className = 'lk-sketch-lightbox lk-hidden';
+    this.lightboxEl.setAttribute('role', 'dialog');
+    this.lightboxEl.setAttribute('aria-modal', 'true');
+    this.lightboxEl.setAttribute('aria-label', 'Xem tranh ký họa phóng lớn');
+    this.lightboxEl.addEventListener('click', (e) => {
+      if (e.target === this.lightboxEl) this.closeLightbox();
+    });
+
+    const lbCard = document.createElement('div');
+    lbCard.className = 'lk-sketch-lightbox-card';
+
+    this.lightboxImg = document.createElement('img');
+    this.lightboxImg.className = 'lk-sketch-lightbox-img';
+    this.lightboxImg.alt = 'Tranh ký họa thủy mặc';
+
+    const lbFooter = document.createElement('div');
+    lbFooter.className = 'lk-sketch-lightbox-footer';
+
+    const lbMeta = document.createElement('div');
+    this.lightboxTitle = document.createElement('div');
+    this.lightboxTitle.className = 'lk-sketch-lightbox-title';
+    this.lightboxSub = document.createElement('div');
+    this.lightboxSub.className = 'lk-sketch-lightbox-sub';
+    lbMeta.append(this.lightboxTitle, this.lightboxSub);
+
+    const lbActions = document.createElement('div');
+    lbActions.className = 'lk-sketch-lightbox-actions';
+
+    this.lightboxDownloadBtn = document.createElement('button');
+    this.lightboxDownloadBtn.type = 'button';
+    this.lightboxDownloadBtn.className = 'lk-btn lk-btn-primary lk-btn-compact';
+    this.lightboxDownloadBtn.textContent = 'Tải tranh PNG';
+    this.lightboxDownloadBtn.addEventListener('click', () => {
+      if (this.lightboxDataUrl) {
+        downloadDataUrlAsPng(this.lightboxDataUrl, this.lightboxFilename);
+      }
+    });
+
+    const lbCloseBtn = document.createElement('button');
+    lbCloseBtn.type = 'button';
+    lbCloseBtn.className = 'lk-btn lk-btn-compact';
+    lbCloseBtn.textContent = 'Đóng';
+    lbCloseBtn.addEventListener('click', () => this.closeLightbox());
+
+    lbActions.append(this.lightboxDownloadBtn, lbCloseBtn);
+    lbFooter.append(lbMeta, lbActions);
+    lbCard.append(this.lightboxImg, lbFooter);
+    this.lightboxEl.appendChild(lbCard);
+
+    this.root.append(panel, this.lightboxEl);
   }
 
   isOpen(): boolean {
     return this.openState;
+  }
+
+  hasLightboxOpen(): boolean {
+    return this.lightboxOpen;
+  }
+
+  closeLightbox(): void {
+    this.lightboxOpen = false;
+    this.lightboxEl.classList.add('lk-hidden');
+    this.lightboxImg.removeAttribute('src');
+  }
+
+  private openLightbox(dataUrl: string, titleVi: string, subtitleVi: string, landmarkId: string): void {
+    this.lightboxDataUrl = dataUrl;
+    this.lightboxFilename = `ky-hoa-${landmarkId}.png`;
+    this.lightboxImg.src = dataUrl;
+    this.lightboxImg.alt = titleVi;
+    this.lightboxTitle.textContent = titleVi;
+    this.lightboxSub.textContent = subtitleVi;
+    this.lightboxOpen = true;
+    this.lightboxEl.classList.remove('lk-hidden');
+    requestAnimationFrame(() => this.lightboxDownloadBtn.focus());
+  }
+
+  invalidateSketchCache(): void {
+    this.sketchCache.clear();
   }
 
   setQuestDefs(defs: readonly QuestDef[]): void {
@@ -224,6 +382,7 @@ export class JournalModal {
   open(snapshot: GameStateSnapshot): void {
     this.openState = true;
     this.lastSnapshot = snapshot;
+    this.closeLightbox();
     this.root.classList.remove('lk-hidden');
     this.syncTabButtons();
     this.renderBody();
@@ -234,12 +393,13 @@ export class JournalModal {
 
   close(): void {
     this.openState = false;
+    this.closeLightbox();
     this.root.classList.add('lk-hidden');
   }
 
   updateSnapshot(snapshot: GameStateSnapshot): void {
     this.lastSnapshot = snapshot;
-    if (this.openState) this.renderBody();
+    if (this.openState && !this.lightboxOpen) this.renderBody();
   }
 
   private syncTabButtons(): void {
@@ -251,6 +411,7 @@ export class JournalModal {
   private renderBody(): void {
     const snapshot = this.lastSnapshot;
     if (!snapshot) return;
+    this.renderToken += 1;
     this.bodyEl.innerHTML = '';
 
     switch (this.activeTab) {
@@ -261,7 +422,10 @@ export class JournalModal {
         this.renderLandmarksTab(snapshot);
         break;
       case 'sketches':
-        this.renderSketchesTab(snapshot);
+        this.renderSketchesTab(snapshot, this.renderToken);
+        break;
+      case 'rumors':
+        this.renderRumorsTab(snapshot);
         break;
       case 'inventory':
         this.renderInventoryTab(snapshot);
@@ -433,8 +597,8 @@ export class JournalModal {
     }
   }
 
-  private renderSketchesTab(snapshot: GameStateSnapshot): void {
-    // 1. Sketches section
+  private renderSketchesTab(snapshot: GameStateSnapshot, token: number): void {
+    // 1. Real Watercolor Sketches Gallery (loaded from IndexedDB via SketchCapture)
     const skSec = document.createElement('section');
     skSec.className = 'lk-settings-section';
     const skTitle = document.createElement('h3');
@@ -442,27 +606,96 @@ export class JournalModal {
     skTitle.textContent = `Bức ký họa phong cảnh (${snapshot.sketchedLandmarks.length}/${LANDMARKS.length})`;
     skSec.appendChild(skTitle);
 
-    if (snapshot.sketchedLandmarks.length === 0) {
+    const sketchIds = snapshot.sketchedIds ?? [];
+    const coveredLandmarks = new Set<string>();
+    const items: Array<{ sketchId: string | null; landmarkId: string }> = [];
+
+    // Show newest captured sketches first
+    for (const sid of [...sketchIds].reverse()) {
+      const lmId = parseLandmarkIdFromSketchId(sid);
+      coveredLandmarks.add(lmId);
+      items.push({ sketchId: sid, landmarkId: lmId });
+    }
+    for (const lmId of snapshot.sketchedLandmarks) {
+      if (!coveredLandmarks.has(lmId)) {
+        items.push({ sketchId: null, landmarkId: lmId });
+      }
+    }
+
+    if (items.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'lk-empty-note';
-      empty.textContent = 'Nhấn [K] tại các điểm ngắm cảnh để phác họa bức tranh thủy mặc đầu tiên.';
+      empty.textContent = 'Nhấn [K] tại các điểm ngắm cảnh để vẽ bức tranh ký họa thủy mặc đầu tiên!';
       skSec.appendChild(empty);
     } else {
       const grid = document.createElement('div');
-      grid.className = 'lk-card-grid';
-      for (const lmId of snapshot.sketchedLandmarks) {
-        const lm = LANDMARKS.find((l) => l.id === lmId);
+      grid.className = 'lk-sketch-gallery';
+
+      for (const item of items) {
+        const lm = LANDMARKS.find((l) => l.id === item.landmarkId);
+        const nameVi = lm?.nameVi ?? item.landmarkId;
+        const subVi = lm?.subtitleVi ?? 'Đã lưu vào tập tranh ký họa.';
+
         const card = document.createElement('article');
-        card.className = 'lk-landmark-card';
+        card.className = 'lk-sketch-card';
+
+        const frame = document.createElement('button');
+        frame.type = 'button';
+        frame.className = 'lk-sketch-frame';
+        frame.setAttribute('aria-label', `Phóng to ký họa ${nameVi}`);
+
+        const placeholder = document.createElement('div');
+        placeholder.className = 'lk-sketch-placeholder';
+        placeholder.textContent = item.sketchId ? 'Đang mở cuộn tranh...' : 'Bức phác thảo bút chì';
+        frame.appendChild(placeholder);
+
+        const cap = document.createElement('div');
+        cap.className = 'lk-sketch-caption';
         const title = document.createElement('h4');
         title.className = 'lk-card-title';
-        title.textContent = lm?.nameVi ?? lmId;
+        title.textContent = nameVi;
         const sub = document.createElement('p');
         sub.className = 'lk-card-desc';
-        sub.textContent = lm?.subtitleVi ?? 'Đã lưu vào tập tranh ký họa.';
-        card.append(title, sub);
+        sub.textContent = subVi;
+        cap.append(title, sub);
+
+        card.append(frame, cap);
         grid.appendChild(card);
+
+        if (item.sketchId) {
+          const sid = item.sketchId;
+          const attachImg = (dataUrl: string) => {
+            if (token !== this.renderToken) return;
+            frame.innerHTML = '';
+            const img = document.createElement('img');
+            img.className = 'lk-sketch-thumb';
+            img.src = dataUrl;
+            img.alt = nameVi;
+            frame.appendChild(img);
+            frame.classList.add('has-image');
+            frame.addEventListener('click', () => {
+              this.openLightbox(dataUrl, nameVi, subVi, item.landmarkId);
+            });
+          };
+
+          const cached = this.sketchCache.get(sid);
+          if (cached) {
+            attachImg(cached);
+          } else {
+            void getSketchImage(sid).then((url) => {
+              if (url) {
+                this.sketchCache.set(sid, url);
+                attachImg(url);
+              } else if (token === this.renderToken) {
+                placeholder.textContent = 'Tranh lưu cục bộ (chưa có ảnh)';
+              }
+            });
+          }
+        } else {
+          frame.disabled = true;
+        }
       }
+
       skSec.appendChild(grid);
     }
     this.bodyEl.appendChild(skSec);
@@ -503,6 +736,87 @@ export class JournalModal {
     this.bodyEl.appendChild(caSec);
   }
 
+  private renderRumorsTab(snapshot: GameStateSnapshot): void {
+    const rumors = snapshot.rumors ?? [];
+    const stories = snapshot.unlockedSecretStories ?? [];
+
+    // 1. Price rumors
+    const rSec = document.createElement('section');
+    rSec.className = 'lk-settings-section';
+    const rTitle = document.createElement('h3');
+    rTitle.className = 'lk-section-title';
+    rTitle.textContent = `Tin đồn thương lái & Mẹo giá cả (${rumors.length})`;
+    rSec.appendChild(rTitle);
+
+    if (rumors.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'lk-empty-note';
+      empty.textContent = 'Ghé quán trọ, chợ phiên hoặc trò chuyện với khách đường xa để nghe tin đồn giá cả.';
+      rSec.appendChild(empty);
+    } else {
+      const list = document.createElement('div');
+      list.className = 'lk-card-grid';
+      for (const r of [...rumors].reverse()) {
+        const card = document.createElement('article');
+        card.className = 'lk-quest-card is-active';
+        const head = document.createElement('div');
+        head.className = 'lk-card-head';
+        const src = document.createElement('strong');
+        src.className = 'lk-card-title';
+        src.textContent = r.sourceNpcName;
+        const badge = document.createElement('span');
+        badge.className = 'lk-status-pill is-ready';
+        badge.textContent = REGION_LABEL_VI[r.region] ?? r.region;
+        head.append(src, badge);
+        const desc = document.createElement('p');
+        desc.className = 'lk-card-desc';
+        desc.textContent = r.textVi;
+        card.append(head, desc);
+        list.appendChild(card);
+      }
+      rSec.appendChild(list);
+    }
+    this.bodyEl.appendChild(rSec);
+
+    // 2. Secret stories from high-affinity NPCs
+    const sSec = document.createElement('section');
+    sSec.className = 'lk-settings-section';
+    const sTitle = document.createElement('h3');
+    sTitle.className = 'lk-section-title';
+    sTitle.textContent = `Chuyện ẩn & Ký ức tri kỷ (${stories.length})`;
+    sSec.appendChild(sTitle);
+
+    if (stories.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'lk-empty-note';
+      empty.textContent = 'Mời món ngon, tặng đặc sản hoặc giúp đỡ dân làng đạt mức Thân thiết để mở chuyện ẩn.';
+      sSec.appendChild(empty);
+    } else {
+      const list = document.createElement('div');
+      list.className = 'lk-card-grid';
+      for (const st of [...stories].reverse()) {
+        const card = document.createElement('article');
+        card.className = 'lk-quest-card is-ready';
+        const head = document.createElement('div');
+        head.className = 'lk-card-head';
+        const title = document.createElement('h4');
+        title.className = 'lk-card-title';
+        title.textContent = st.titleVi;
+        const badge = document.createElement('span');
+        badge.className = 'lk-status-pill is-completed';
+        badge.textContent = st.npcNameVi;
+        head.append(title, badge);
+        const text = document.createElement('p');
+        text.className = 'lk-card-desc';
+        text.textContent = st.textVi;
+        card.append(head, text);
+        list.appendChild(card);
+      }
+      sSec.appendChild(list);
+    }
+    this.bodyEl.appendChild(sSec);
+  }
+
   private countKind(snapshot: GameStateSnapshot, kind: CollectibleKind): { got: number; total: number } {
     let total = 0;
     let got = 0;
@@ -516,6 +830,14 @@ export class JournalModal {
   }
 
   private renderInventoryTab(snapshot: GameStateSnapshot): void {
+    // 0. Active Stamina Buff banner
+    if (snapshot.staminaBuff) {
+      const buff = document.createElement('div');
+      buff.className = 'lk-activity-banner';
+      buff.textContent = `Hiệu ứng món ăn đang hoạt động: ${snapshot.staminaBuff.labelVi} (hồi thể lực ×${snapshot.staminaBuff.regenMultiplier.toFixed(1)}, còn ${Math.ceil(snapshot.staminaBuff.remainingSec)}s)`;
+      this.bodyEl.appendChild(buff);
+    }
+
     // 1. Vital tiles
     const sen = this.countKind(snapshot, 'hoa_sen');
     const thao = this.countKind(snapshot, 'thao_duoc');
@@ -525,11 +847,11 @@ export class JournalModal {
     const tiles: ReadonlyArray<{ label: string; value: string }> = [
       { label: 'Tiền đồng', value: `🪙 ${snapshot.coins}` },
       { label: 'Thể lực', value: `${Math.round(snapshot.stamina)}/100` },
+      { label: 'Cá đã câu', value: String(snapshot.fishCaughtCount ?? 0) },
       { label: 'Phương tiện mở khóa', value: `${snapshot.unlockedVehicles.length}/${ALL_VEHICLE_MODES.length}` },
       { label: 'Pháp khí sở hữu', value: `${snapshot.ownedGear.length}/${ALL_GEAR_IDS.length}` },
       { label: 'Kỷ vật cố hương', value: `${snapshot.collectedIds.length}/${COLLECTIBLES.length}` },
       { label: 'Cư dân hiện diện', value: this.lastNpcs.length > 0 ? `${this.lastNpcs.length}` : '105' },
-      { label: 'Ảnh đã chụp', value: String(snapshot.photosTaken) },
       { label: 'Thời gian dạo bước', value: formatPlayTime(snapshot.playTimeSec) },
     ];
     const grid = document.createElement('div');
@@ -548,7 +870,33 @@ export class JournalModal {
     }
     this.bodyEl.appendChild(grid);
 
-    // 2. Dishes with quick Eat button
+    // 2. Ingredients section (Expansion 3.5)
+    const ingSec = document.createElement('section');
+    ingSec.className = 'lk-journal-region-section';
+    const ingTitle = document.createElement('h3');
+    ingTitle.className = 'lk-section-title';
+    ingTitle.textContent = 'Nguyên liệu nấu ăn';
+    ingSec.appendChild(ingTitle);
+
+    const ingGrid = document.createElement('div');
+    ingGrid.className = 'lk-region-grid';
+    for (const ingId of ALL_INGREDIENT_IDS) {
+      const qty = snapshot.inventoryIngredients?.[ingId] ?? 0;
+      const chip = document.createElement('div');
+      chip.className = qty > 0 ? 'lk-region-chip' : 'lk-region-chip is-locked';
+      const n = document.createElement('span');
+      n.className = 'lk-region-name';
+      n.textContent = INGREDIENT_LABELS_VI[ingId] ?? ingId;
+      const tag = document.createElement('strong');
+      tag.className = 'lk-region-count';
+      tag.textContent = `×${qty}`;
+      chip.append(n, tag);
+      ingGrid.appendChild(chip);
+    }
+    ingSec.appendChild(ingGrid);
+    this.bodyEl.appendChild(ingSec);
+
+    // 3. Dishes with buff tag & quick Eat button
     const dishSec = document.createElement('section');
     dishSec.className = 'lk-journal-region-section';
     const dishTitle = document.createElement('h3');
@@ -570,7 +918,7 @@ export class JournalModal {
       const name = document.createElement('strong');
       name.textContent = `${info?.name ?? rId} ×${qty}`;
       const sub = document.createElement('span');
-      sub.textContent = `+${info?.restore ?? 35} thể lực`;
+      sub.textContent = `+${info?.restore ?? 35} thể lực${info?.buff ? ` · ${info.buff}` : ''}`;
       txt.append(name, sub);
 
       const eatBtn = document.createElement('button');
@@ -591,12 +939,12 @@ export class JournalModal {
     }
     this.bodyEl.appendChild(dishSec);
 
-    // 3. Trade Goods, Gear & Vehicles
+    // 4. Trade Goods, Rare Items, Gear & Vehicles
     const invSec = document.createElement('section');
     invSec.className = 'lk-journal-region-section';
     const invTitle = document.createElement('h3');
     invTitle.className = 'lk-section-title';
-    invTitle.textContent = 'Đặc sản, Hành trang & Phương tiện';
+    invTitle.textContent = 'Đặc sản, Vật hiếm, Hành trang & Phương tiện';
     invSec.appendChild(invTitle);
 
     const chipGrid = document.createElement('div');
@@ -621,6 +969,17 @@ export class JournalModal {
       const tag = document.createElement('strong');
       tag.className = 'lk-region-count';
       tag.textContent = 'Pháp khí';
+      chip.append(n, tag);
+      chipGrid.appendChild(chip);
+    }
+    for (const rareId of snapshot.rareItemsBought ?? []) {
+      const chip = document.createElement('div');
+      chip.className = 'lk-region-chip is-rare-chip';
+      const n = document.createElement('span');
+      n.textContent = RARE_ITEM_LABEL_MAP.get(rareId) ?? rareId;
+      const tag = document.createElement('strong');
+      tag.className = 'lk-region-count';
+      tag.textContent = 'Quý hiếm';
       chip.append(n, tag);
       chipGrid.appendChild(chip);
     }

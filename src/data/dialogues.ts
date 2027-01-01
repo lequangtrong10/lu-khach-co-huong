@@ -375,7 +375,7 @@ export const DIALOGUE_GRAPHS: Record<NpcId, DialogueGraph> = {
         id: 'dish_thanks',
         speakerNameVi: 'Chú Ba',
         speakerTitleVi: 'Thợ mộc & đèn lồng',
-        textVi: 'Ngon quá cháu ơi! Chú biếu lại ít xu lấy thảo để cháu mua thêm đồ nghề đi đường.',
+        textVi: 'Ngon quá cháu ơi! Chú quý nhất là tấm lòng sẻ chia giữa lữ khách với dân làng thế này đấy.',
         choices: [{ id: 'dish_back', textVi: 'Cháu cảm ơn chú Ba!', nextNodeId: 'root' }],
       },
     },
@@ -1330,6 +1330,18 @@ export function getDialogueGraphForNpc(npcId: NpcId): DialogueGraph {
   const lore = REGION_LORE[def.homeLandmark] ?? REGION_LORE.lang_an_yen;
 
   const rootChoices: DialogueChoice[] = [
+    ...(def.isSick
+      ? [
+          {
+            id: 'give_remedy_offer',
+            textVi: 'Bốc thuốc ấm giải cảm (1 thảo dược).',
+            nextNodeId: 'remedy_thanks',
+            condition: (v: Record<string, string | number | boolean>, s: GameStateSnapshot) =>
+              v[`healed_${def.id}`] !== true && (s.inventoryIngredients.thao_duoc ?? 0) >= 1,
+            onSelectAction: { type: 'set_var' as const, key: '__give_remedy__', value: true },
+          },
+        ]
+      : []),
     { id: 'ask_region', textVi: `Ở ${lore.regionNameVi} có cảnh nào đẹp ạ?`, nextNodeId: 'region_info' },
     { id: 'ask_tip', textVi: 'Có ai quanh đây cần giúp đỡ hoặc buôn bán gì không ạ?', nextNodeId: 'local_tip' },
     makeShareDishChoice(def.nameVi, 'dish_thanks'),
@@ -1345,9 +1357,23 @@ export function getDialogueGraphForNpc(npcId: NpcId): DialogueGraph {
         id: 'root',
         speakerNameVi: def.nameVi,
         speakerTitleVi: def.titleVi,
-        textVi: def.greetingVi,
+        textVi: def.isSick
+          ? `${def.greetingVi} (Khụ khụ... mấy hôm nay trở trời người hơi mệt nhẹ.)`
+          : def.greetingVi,
         choices: rootChoices,
       },
+      ...(def.isSick
+        ? {
+            remedy_thanks: {
+              id: 'remedy_thanks',
+              speakerNameVi: def.nameVi,
+              speakerTitleVi: def.titleVi,
+              textVi:
+                'Ôi chén thuốc thảo dược ấm nóng dịu cổ quá! Người tôi nhẹ hẳn đi rồi, cảm ơn tấm lòng thầy thuốc hiền của bạn nhé!',
+              choices: [{ id: 'remedy_back', textVi: 'Bạn giữ gìn sức khỏe nhé!', nextNodeId: 'root' }],
+            },
+          }
+        : {}),
       region_info: {
         id: 'region_info',
         speakerNameVi: def.nameVi,

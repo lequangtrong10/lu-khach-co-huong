@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BAU_CUA_FACES,
   CA_DAO_LIST,
   FORTUNE_SLIPS,
   GEAR_ITEMS,
   MUSIC_TRACKS,
+  NPC_SECRET_STORIES,
+  RARE_MARKET_ITEMS,
   RECIPES,
   TRADE_GOODS,
 } from '../src/data/culture';
@@ -13,7 +16,12 @@ import { NPCS, STORY_NPCS_LIST, TRAVELER_NPCS_LIST } from '../src/data/npcs';
 import { QUESTS } from '../src/data/quests';
 import { NpcSocialBrain } from '../src/entities/NpcManager';
 import { EventBus, type GameEventMap } from '../src/state/EventBus';
-import { GameStateStore, INITIAL_PLAYER_SPAWN, STARTER_COINS } from '../src/state/GameState';
+import {
+  GameStateStore,
+  INITIAL_PLAYER_SPAWN,
+  STARTER_COINS,
+  STARTER_INGREDIENTS,
+} from '../src/state/GameState';
 import {
   CURRENT_SAVE_VERSION,
   SAVE_BACKUP_KEY,
@@ -33,31 +41,43 @@ import {
   evaluateConditionExpression,
   validateDialogueGraphs,
 } from '../src/systems/DialogueRunner';
+import { FishingController } from '../src/systems/Fishing';
 import {
   buyGear,
   buyGood,
+  buyRareMarketItem,
   buyVehicle,
+  canCookRecipe,
   cookRecipe,
   drawFortuneSlip,
   eatDish,
   evaluateSwingTiming,
   getBuyPrice,
   getSellPrice,
+  giveRemedyToNpc,
+  isNpcHealed,
   launchLanternWish,
   performSketch,
+  rollBauCua,
   rollDiceGame,
   sellGood,
   shareDishWithNpc,
 } from '../src/systems/LifestyleSystems';
 import { QuestSystem } from '../src/systems/QuestSystem';
+import { RoadEventsSystem } from '../src/systems/RoadEvents';
 import {
   ALL_LANDMARK_IDS,
   ALL_QUEST_IDS,
   STORY_NPC_IDS,
+  getAffinityTier,
+  getAffinityTierLabelVi,
   type DialogueGraph,
   type NpcBubbleEvent,
+  type PricedTradeGood,
+  type RoadEventKind,
   type SaveDataV1,
   type SaveDataV2,
+  type SaveDataV3,
 } from '../src/types';
 import { CollisionWorld } from '../src/world/CollisionWorld';
 import {
@@ -69,16 +89,22 @@ import {
   COAST_START_Z,
   COLLECTIBLES,
   DRUM_POSITION,
+  FISHING_SPOTS,
   FLOOD_WATER_RISE,
   FORDS,
+  HIDDEN_SHRINE_TRAIL_TARGETS,
   INCENSE_POSITION,
   INTERIOR_BUILDINGS,
   LANDMARKS,
+  MARKET_MERCHANT_POS,
+  NIGHT_HOME_POINTS,
+  PERFORMANCE_STAGES,
   PLAYABLE_HALF_SIZE,
   POEM_STELE_POSITION,
   RELIC_POSITION,
   ROADS,
   SEAT_SPOTS,
+  SHELTER_POINTS,
   SKETCH_SPOTS,
   STATIC_BOX_COLLIDERS,
   STATIC_COLLIDERS,
@@ -92,10 +118,12 @@ import {
   getBridgeDeckHeight,
   getEffectiveWaterLevel,
   getInteriorAt,
+  getNightHomeForLandmark,
   getRegionZone,
   getRiverCenterX,
   getRiverDistance,
   getRoadDistance,
+  getShelterForLandmark,
   getSurfaceType,
   getTerrainHeight,
   getWalkableHeight,
@@ -461,8 +489,10 @@ describe('CalendarWeather & LifestyleSystems (trade, cook, gear, vehicles, fortu
     expect(store.hasVehicle('horse')).toBe(true);
     expect(store.setVehicleMode('horse')).toBe(true);
 
-    // Cook, eat & share dishes
+    // Cook, eat & share dishes (Expansion 3.5: ingredient-based cooking!)
     store.setStamina(50);
+    store.addIngredient('ca', 1);
+    store.addIngredient('nuoc_mam', 1);
     expect(cookRecipe(store, 'ca_kho_to').ok).toBe(true);
     expect(cookRecipe(store, 'che_hat_sen').ok).toBe(true);
     expect(eatDish(store, 'ca_kho_to').ok).toBe(true);
@@ -644,7 +674,7 @@ describe('SaveSystem v3 persistence, v1 -> v3 & v2 -> v3 migration, and recovery
 
     const m2 = validateAndMigrateSave(legacyV2);
     expect(m2.ok).toBe(true);
-    expect(m2.data?.version).toBe(3);
+    expect(m2.data?.version).toBe(CURRENT_SAVE_VERSION);
     expect(m2.data?.cameraMode).toBe('first_person');
     expect(m2.data?.incenseLitCount).toBe(2);
     expect(m2.data?.drumsPlayedCount).toBe(3);
@@ -652,7 +682,7 @@ describe('SaveSystem v3 persistence, v1 -> v3 & v2 -> v3 migration, and recovery
     expect(Object.keys(m2.data?.quests ?? {}).length).toBe(12);
   });
 
-  it('round-trips v3 save data including vehicles, economy, culture, calendar & activity counters', () => {
+  it('round-trips v4 save data including vehicles, economy, culture, calendar & activity counters', () => {
     const storage = createMemoryStorage();
     const saver = new SaveSystem(storage);
     const store = new GameStateStore(new EventBus<GameEventMap>());
@@ -681,7 +711,7 @@ describe('SaveSystem v3 persistence, v1 -> v3 & v2 -> v3 migration, and recovery
     const loaded = saver.load();
     expect(loaded.ok).toBe(true);
     expect(loaded.source).toBe('primary');
-    expect(loaded.data?.version).toBe(3);
+    expect(loaded.data?.version).toBe(4);
     expect(loaded.data?.discoveredLandmarks).toContain('thuong_cang_hoi_an');
     expect(loaded.data?.cameraMode).toBe('first_person');
     expect(loaded.data?.vehicleMode).toBe('sailboat');
@@ -790,5 +820,449 @@ describe('NpcSocialBrain spatial-hash pairing across 105 NPCs, travelers & bubbl
     brain.endPlayerInteraction('bac_nam');
     brain.step(0.1, elapsed + 0.1, playerNearVillage, 'day', world);
     expect(brain.getNpcState('bac_nam')).not.toBe('talking_player');
+  });
+});
+
+// ===========================================================================
+// Expansion 3.5 ("Thổi Hồn") Comprehensive Verification Suites
+// ===========================================================================
+
+describe('Expansion 3.5: Solid Waystone, Prop & Dynamic Buffalo Colliders + World Points', () => {
+  it('blocks walking through all 24 waystones, key props, and moving buffalo colliders with zero bucket leaks', () => {
+    const world = new CollisionWorld(8);
+    buildStaticBaseColliders(world);
+
+    // Register all 24 waystone colliders + key prop colliders just like WorldBuilder
+    for (const lm of LANDMARKS) {
+      const wx = lm.id === 'vinh_bien_ngoc' ? lm.waystonePos.x + 2.15 : lm.waystonePos.x;
+      const wz = lm.waystonePos.z;
+      world.addCircle(`col_waystone_${lm.id}`, wx, wz, 0.82, 'waystone');
+    }
+    world.addCircle('col_bell_center', BELL_POSITION.x, BELL_POSITION.z, 0.92, 'prop');
+    world.addCircle('col_beacon_plinth', BEACON_POSITION.x, BEACON_POSITION.z, 1.55, 'prop');
+
+    // Every one of the 24 waystones blocks player circle pushout cleanly
+    for (const lm of LANDMARKS) {
+      const wx = lm.id === 'vinh_bien_ngoc' ? lm.waystonePos.x + 2.15 : lm.waystonePos.x;
+      const wz = lm.waystonePos.z;
+      const push = world.resolveCircleMove(wx + 0.25, wz, 0.48);
+      expect(push.collided).toBe(true);
+      expect(push.hitIds).toContain(`col_waystone_${lm.id}`);
+      expect(Math.hypot(push.x - wx, push.z - wz)).toBeGreaterThanOrEqual(0.82 + 0.48 - 0.01);
+    }
+
+    // Bell & beacon plinth block walking through
+    expect(world.resolveCircleMove(BELL_POSITION.x + 0.2, BELL_POSITION.z, 0.48).collided).toBe(
+      true,
+    );
+    expect(world.resolveCircleMove(BEACON_POSITION.x + 0.3, BEACON_POSITION.z, 0.48).collided).toBe(
+      true,
+    );
+
+    // Dynamic buffalo collider updates cleanly across cells and frees buckets on remove
+    const dynWorld = new CollisionWorld(8);
+    dynWorld.updateCircle('buffalo_0', 10, 10, 1.35, 'buffalo');
+    const bHit = dynWorld.resolveCircleMove(10.8, 10, 0.48);
+    expect(bHit.collided).toBe(true);
+    expect(bHit.hitIds).toContain('buffalo_0');
+    expect(Math.hypot(bHit.x - 10, bHit.z - 10)).toBeGreaterThanOrEqual(1.35 + 0.48 - 0.01);
+
+    dynWorld.updateCircle('buffalo_0', 48, -32, 1.35, 'buffalo');
+    expect(dynWorld.isPointBlocked(10.8, 10, 0.48)).toBe(false);
+    expect(dynWorld.isPointBlocked(48.5, -32, 0.48)).toBe(true);
+    dynWorld.removeById('buffalo_0');
+    expect(dynWorld.getCount()).toBe(0);
+    expect(dynWorld.getGridBucketCount()).toBe(0);
+
+    // All new Expansion 3.5 grounded world points are dry & unblocked
+    expect(FISHING_SPOTS.length).toBe(6);
+    for (const spot of FISHING_SPOTS) {
+      expect(spot.position.y).toBeCloseTo(getWalkableHeight(spot.position.x, spot.position.z), 2);
+      expect(spot.position.y).toBeGreaterThan(WATER_LEVEL + 0.5);
+      expect(getTerrainHeight(spot.waterTargetPos.x, spot.waterTargetPos.z)).toBeLessThan(
+        WATER_LEVEL - 0.5,
+      );
+      expect(world.isPointBlocked(spot.position.x, spot.position.z, 0.45)).toBe(false);
+    }
+
+    expect(PERFORMANCE_STAGES.length).toBe(3);
+    for (const st of PERFORMANCE_STAGES) {
+      expect(st.position.y).toBeGreaterThan(WATER_LEVEL + 0.8);
+      expect(world.isPointBlocked(st.position.x, st.position.z, 0.45)).toBe(false);
+    }
+
+    expect(SHELTER_POINTS.length).toBe(24);
+    expect(NIGHT_HOME_POINTS.length).toBe(24);
+    for (const lmId of ALL_LANDMARK_IDS) {
+      const sh = getShelterForLandmark(lmId);
+      const nh = getNightHomeForLandmark(lmId);
+      expect(sh.landmarkId).toBe(lmId);
+      expect(nh.landmarkId).toBe(lmId);
+      expect(sh.position.y).toBeGreaterThan(WATER_LEVEL + 1.0);
+      expect(nh.position.y).toBeGreaterThan(WATER_LEVEL + 1.0);
+      expect(world.isPointBlocked(sh.position.x, sh.position.z, 0.45)).toBe(false);
+      expect(world.isPointBlocked(nh.position.x, nh.position.z, 0.45)).toBe(false);
+    }
+
+    expect(MARKET_MERCHANT_POS.y).toBeGreaterThan(WATER_LEVEL + 1.0);
+    expect(world.isPointBlocked(MARKET_MERCHANT_POS.x, MARKET_MERCHANT_POS.z, 0.45)).toBe(false);
+    expect(HIDDEN_SHRINE_TRAIL_TARGETS.length).toBe(3);
+  });
+});
+
+describe('Expansion 3.5: Bầu Cua Tôm Cá payouts & Ingredient-Based Cooking', () => {
+  it('computes exact Bầu Cua Tôm Cá payouts for 0, 1, 2, and 3 matches plus multi-face bets', () => {
+    expect(BAU_CUA_FACES.length).toBe(6);
+
+    // 0 matches -> lose bet (-20)
+    const seqMiss = [0.2, 0.4, 0.6]; // cua, tom, ca
+    let iMiss = 0;
+    const miss = rollBauCua({ bau: 20 }, () => seqMiss[iMiss++]);
+    expect(miss.totalBet).toBe(20);
+    expect(miss.totalPayout).toBe(0);
+    expect(miss.netDelta).toBe(-20);
+    expect(miss.matchesByFace.bau).toBe(0);
+
+    // 1 match -> profit +bet (+20, totalPayout 40)
+    const seqOne = [0.0, 0.2, 0.4]; // bau, cua, tom
+    let iOne = 0;
+    const one = rollBauCua({ bau: 20 }, () => seqOne[iOne++]);
+    expect(one.matchesByFace.bau).toBe(1);
+    expect(one.totalPayout).toBe(40);
+    expect(one.netDelta).toBe(20);
+
+    // 2 matches -> profit +2*bet (+40, totalPayout 60)
+    const seqTwo = [0.0, 0.0, 0.55]; // bau, bau, ca
+    let iTwo = 0;
+    const two = rollBauCua({ bau: 20 }, () => seqTwo[iTwo++]);
+    expect(two.matchesByFace.bau).toBe(2);
+    expect(two.totalPayout).toBe(60);
+    expect(two.netDelta).toBe(40);
+
+    // 3 matches -> profit +3*bet (+60, totalPayout 80)
+    const three = rollBauCua({ bau: 20 }, () => 0.0);
+    expect(three.matchesByFace.bau).toBe(3);
+    expect(three.totalPayout).toBe(80);
+    expect(three.netDelta).toBe(60);
+
+    // Multi-face split bet: bau=10 (2 matches -> payout 30), nai=10 (0 matches -> payout 0) => net +10
+    const seqSplit = [0.0, 0.0, 0.2];
+    let iSplit = 0;
+    const split = rollBauCua({ bau: 10, nai: 10 }, () => seqSplit[iSplit++]);
+    expect(split.totalBet).toBe(20);
+    expect(split.totalPayout).toBe(30);
+    expect(split.netDelta).toBe(10);
+  });
+
+  it('enforces ingredient requirements in canCookRecipe/cookRecipe and scales stamina & buff by fireQuality', () => {
+    const store = new GameStateStore(new EventBus<GameEventMap>());
+
+    // Initially missing ca & nuoc_mam for ca_kho_to
+    const preCheck = canCookRecipe(store, 'ca_kho_to');
+    expect(preCheck.ok).toBe(false);
+    expect(preCheck.missingVi.length).toBeGreaterThanOrEqual(2);
+    expect(cookRecipe(store, 'ca_kho_to').ok).toBe(false);
+
+    // Gather/catch ingredients & cook with high fireQuality (1.25) vs low (0.4)
+    store.recordFishCaught(true); // +1 ca
+    store.recordFishCaught(true); // +1 ca
+    store.recordTrade('nuoc_mam', 'buy', 2, 20); // +2 nuoc_mam synced to ingredients
+    expect(canCookRecipe(store, 'ca_kho_to').ok).toBe(true);
+
+    const perfectCook = cookRecipe(store, 'ca_kho_to', 1.25);
+    const burntCook = cookRecipe(store, 'ca_kho_to', 0.4);
+    expect(perfectCook.ok).toBe(true);
+    expect(burntCook.ok).toBe(true);
+    expect(perfectCook.staminaRestore!).toBeGreaterThan(burntCook.staminaRestore!);
+    expect(perfectCook.buffDurationSec!).toBeGreaterThan(burntCook.buffDurationSec!);
+
+    // Eating dish applies staminaBuff & restores scaled stamina
+    store.setStamina(20);
+    expect(eatDish(store, 'ca_kho_to').ok).toBe(true);
+    const snap = store.getSnapshot();
+    expect(snap.stamina).toBeGreaterThan(60);
+    expect(snap.staminaBuff).not.toBeNull();
+    expect(snap.staminaBuff!.remainingSec).toBeCloseTo(perfectCook.buffDurationSec!, 0);
+  });
+});
+
+describe('Expansion 3.5: NPC Affinity (3 Tiers), Secret Stories, Rumors & Remedy Healing', () => {
+  it('grants zero flat coins on dish share, awards +25 fav / +12 other, unlocks Tier 2 rumor & Tier 3 secret story + Ca Dao', () => {
+    expect(getAffinityTier(0)).toBe(1);
+    expect(getAffinityTier(32)).toBe(1);
+    expect(getAffinityTier(33)).toBe(2);
+    expect(getAffinityTier(65)).toBe(2);
+    expect(getAffinityTier(66)).toBe(3);
+    expect(getAffinityTierLabelVi(1)).toBe('Xa lạ');
+    expect(getAffinityTierLabelVi(2)).toBe('Quen biết');
+    expect(getAffinityTierLabelVi(3)).toBe('Thân thiết');
+    expect(Object.keys(NPC_SECRET_STORIES).length).toBe(14);
+
+    const store = new GameStateStore(new EventBus<GameEventMap>());
+    const coinsBefore = store.getSnapshot().coins;
+
+    // Give Bác Năm a non-favorite dish (+12) then favorite dishes (che_hat_sen / nuoc_voi: +25 each)
+    store.addDish('com_nam', 1);
+    store.addDish('che_hat_sen', 3);
+
+    const r1 = shareDishWithNpc(store, 'com_nam', 'Bác Năm', 'bac_nam', () => 0.1);
+    expect(r1.ok).toBe(true);
+    expect(r1.coinDelta).toBe(0);
+    expect(r1.isFavorite).toBe(false);
+    expect(r1.affinityDelta).toBe(12);
+    expect(store.getSnapshot().coins).toBe(coinsBefore);
+
+    // 2nd share (+25 -> 37, crosses Tier 2 >= 33 -> unlocks Rumor)
+    const r2 = shareDishWithNpc(store, 'che_hat_sen', 'Bác Năm', 'bac_nam', () => 0.1);
+    expect(r2.ok).toBe(true);
+    expect(r2.isFavorite).toBe(true);
+    expect(r2.affinityDelta).toBe(25);
+    expect(r2.tier).toBe(2);
+    expect(r2.unlockedRumor).toBeDefined();
+    expect(store.getSnapshot().rumors.length).toBeGreaterThanOrEqual(1);
+
+    // 3rd (+25 -> 62) & 4th (+25 -> 87, crosses Tier 3 >= 66 -> unlocks Secret Story + rare Ca Dao)
+    shareDishWithNpc(store, 'che_hat_sen', 'Bác Năm', 'bac_nam', () => 0.1);
+    const r4 = shareDishWithNpc(store, 'che_hat_sen', 'Bác Năm', 'bac_nam', () => 0.1);
+    expect(r4.ok).toBe(true);
+    expect(r4.tier).toBe(3);
+    expect(r4.unlockedStory).toBeDefined();
+    expect(r4.caDaoUnlocked).toBeDefined();
+    expect(store.getSnapshot().unlockedSecretStories.length).toBe(1);
+    expect(store.getSnapshot().coins).toBe(coinsBefore); // strictly zero flat coin selling!
+  });
+
+  it('heals a sick villager with giveRemedyToNpc consuming 1 thao_duoc and marking healed', () => {
+    const store = new GameStateStore(new EventBus<GameEventMap>());
+    const sickNpc = NPCS.find((n) => n.isSick);
+    expect(sickNpc).toBeDefined();
+    expect(isNpcHealed(store, sickNpc!.id)).toBe(false);
+
+    const herbsBefore = store.getIngredientCount('thao_duoc');
+    expect(herbsBefore).toBeGreaterThanOrEqual(1);
+
+    const res = giveRemedyToNpc(store, sickNpc!.id, () => 0.2);
+    expect(res.ok).toBe(true);
+    expect(store.getIngredientCount('thao_duoc')).toBe(herbsBefore - 1);
+    expect(store.getSnapshot().remediesGivenCount).toBe(1);
+    expect(isNpcHealed(store, sickNpc!.id)).toBe(true);
+    expect(store.getNpcAffinity(sickNpc!.id)).toBeGreaterThanOrEqual(25);
+
+    // Already healed villager refuses duplicate remedy
+    expect(giveRemedyToNpc(store, sickNpc!.id).ok).toBe(false);
+  });
+});
+
+describe('Expansion 3.5: RoadEventsSystem & FishingController', () => {
+  it('triggers and resolves all 5 road event kinds cleanly', () => {
+    const store = new GameStateStore(new EventBus<GameEventMap>());
+    store.setStarted(true);
+    const roadEvents = new RoadEventsSystem(store, () => 0.25);
+
+    const kinds: readonly RoadEventKind[] = [
+      'firefly_shrine',
+      'rain_shelter',
+      'traveler_swap',
+      'peddler_rumor',
+      'lost_item',
+    ];
+    const choiceByKind: Record<RoadEventKind, string> = {
+      firefly_shrine: 'follow',
+      rain_shelter: 'accept',
+      traveler_swap: 'swap_ingredient',
+      peddler_rumor: 'listen',
+      lost_item: 'return',
+    };
+
+    for (const kind of kinds) {
+      const evt = roadEvents.forceTrigger(kind);
+      expect(evt.kind).toBe(kind);
+      expect(store.getSnapshot().activeRoadEvent?.id).toBe(evt.id);
+
+      const resolved = roadEvents.resolveChoice(choiceByKind[kind]);
+      expect(resolved).not.toBeNull();
+      expect(resolved!.ok).toBe(true);
+      expect(store.getSnapshot().activeRoadEvent).toBeNull();
+    }
+    expect(store.getSnapshot().roadEventsCompletedCount).toBe(5);
+    expect(store.getSnapshot().rumors.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('runs FishingController full catch cycle (adds ca) and missed timeout back to idle', () => {
+    const store = new GameStateStore(new EventBus<GameEventMap>());
+    const fishing = new FishingController(store, () => 0.05); // low rng -> short wait & ca dao hit
+
+    expect(fishing.getState()).toBe('idle');
+    expect(fishing.cast('fish_ben_do_chieu').ok).toBe(true);
+    expect(fishing.getState()).toBe('casting');
+
+    // Advance past cast (0.55s; FishingController clamps single dt to 0.5s) -> waiting
+    fishing.update(0.3);
+    fishing.update(0.3);
+    expect(fishing.getState()).toBe('waiting');
+
+    // Advance past wait -> bite
+    for (let i = 0; i < 12 && fishing.getState() === 'waiting'; i++) {
+      fishing.update(0.5);
+    }
+    expect(fishing.getState()).toBe('bite');
+
+    // Reel during bite -> caught (+1 ca ingredient & fishCaughtCount)
+    const caught = fishing.reel();
+    expect(caught.ok).toBe(true);
+    expect(caught.caughtFish).toBe(true);
+    expect(fishing.getState()).toBe('caught');
+    expect(store.getSnapshot().fishCaughtCount).toBe(1);
+    expect(store.getIngredientCount('ca')).toBe(1);
+
+    // Cooldown returns cleanly to idle
+    for (let i = 0; i < 4; i++) fishing.update(0.5);
+    expect(fishing.getState()).toBe('idle');
+
+    // Missed bite timeout (1.15s -> missed, then 0.9s -> idle)
+    fishing.cast('fish_cho_noi');
+    fishing.forceBite();
+    expect(fishing.getState()).toBe('bite');
+    for (let i = 0; i < 3; i++) fishing.update(0.5); // 1.5s expires 1.15s bite window -> missed
+    expect(fishing.getState()).toBe('missed');
+    for (let i = 0; i < 3; i++) fishing.update(0.5); // 1.5s expires 0.9s missed window -> idle
+    expect(fishing.getState()).toBe('idle');
+  });
+});
+
+describe('Expansion 3.5: Trade Price Consistency, Market-Day Rare Items & SaveSystem v4', () => {
+  it('charges/pays verbatim getBuyPrice & getSellPrice with Market Day + Thẻ Bài (zero double-multiply) and gates rare items', () => {
+    const store = new GameStateStore(new EventBus<GameEventMap>());
+    store.addCoins(500);
+    store.addGear('the_bai');
+    store.setCalendarState({ lunarDay: 15, lunarMonth: 7 }); // Rằm -> isMarketDay + isMarketMerchantActive
+
+    const snap = store.getSnapshot();
+    expect(snap.isMarketMerchantActive).toBe(true);
+
+    const buyDisplayed = getBuyPrice('gom_bat_trang', 'lang_gom_bat_trang', true, true, 0);
+    const sellDisplayed = getSellPrice('gom_bat_trang', 'cho_noi_mien_tay', true, true, 0);
+    const pricedGood: PricedTradeGood = {
+      id: 'gom_bat_trang',
+      nameVi: 'Gốm men lam Bát Tràng',
+      originRegion: 'north',
+      buyPrice: buyDisplayed,
+      sellPrice: sellDisplayed,
+      owned: 0,
+      descriptionVi: 'test',
+    };
+
+    const coinsBeforeBuy = store.getSnapshot().coins;
+    expect(buyGood(store, 'gom_bat_trang', 'lang_gom_bat_trang', 1).ok).toBe(true);
+    expect(coinsBeforeBuy - store.getSnapshot().coins).toBe(pricedGood.buyPrice);
+
+    const coinsBeforeSell = store.getSnapshot().coins;
+    expect(sellGood(store, 'gom_bat_trang', 'cho_noi_mien_tay', 1).ok).toBe(true);
+    expect(store.getSnapshot().coins - coinsBeforeSell).toBe(pricedGood.sellPrice);
+
+    // Rare market item allowed on Market Day, blocked on non-market day
+    expect(RARE_MARKET_ITEMS.length).toBeGreaterThanOrEqual(2);
+    expect(buyRareMarketItem(store, 'den_long_ngoc').ok).toBe(true);
+    expect(store.hasRareItem('den_long_ngoc')).toBe(true);
+
+    store.setCalendarState({ lunarDay: 4, lunarMonth: 3 }); // Not market day
+    expect(store.getSnapshot().isMarketMerchantActive).toBe(false);
+    expect(buyRareMarketItem(store, 'cong_thuc_bi_truyen').ok).toBe(false);
+  });
+
+  it('migrates v3 -> v4 seeding ingredients, strips base64 dataURLs, round-trips v4 & rejects v5', () => {
+    const v3: SaveDataV3 = {
+      version: 3,
+      savedAt: '2026-10-01T00:00:00.000Z',
+      playerPos: { x: 0, y: 4.2, z: -240 },
+      playerYaw: 0,
+      hour: 10,
+      discoveredLandmarks: ['lang_an_yen', 'cho_phien'],
+      collectedIds: ['col_sen_1', 'col_thao_1'],
+      litLanternIds: [],
+      bellRungCount: 1,
+      beaconLit: false,
+      quests: new GameStateStore(new EventBus<GameEventMap>()).toSaveData().quests,
+      dialogueVars: {
+        cleanKey: 'ok',
+        badBlob: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==',
+      },
+      audio: { master: 0.8, music: 0.6, ambience: 0.7, sfx: 0.8, ui: 0.8, muted: false },
+      photosTaken: 2,
+      playTimeSec: 200,
+      npcChatsWitnessed: 3,
+      cameraMode: 'third_person',
+      incenseLitCount: 1,
+      drumsPlayedCount: 1,
+      wishesMadeCount: 0,
+      poemsReadCount: 0,
+      seatsRestedCount: 1,
+      coins: 220,
+      stamina: 85,
+      vehicleMode: 'foot',
+      unlockedVehicles: ['foot', 'sampan'],
+      ownedGear: [],
+      inventoryGoods: { nuoc_mam: 2 },
+      inventoryDishes: {},
+      sketchedLandmarks: ['lang_an_yen'],
+      collectedCaDaoIds: [],
+      lastFortuneSlipId: null,
+      lastFortuneDay: null,
+      lunarDay: 1,
+      lunarMonth: 1,
+      season: 'spring',
+      weather: 'sunny',
+      festival: 'tet',
+      weatherAutoCycle: true,
+      musicStyle: 'auto',
+      wishesLaunched: [],
+      minigamesPlayedCount: 0,
+      mealsCookedCount: 0,
+      tradesCompletedCount: 0,
+      dishesSharedCount: 0,
+      relicsFoundCount: 0,
+    };
+
+    const migrated = validateAndMigrateSave(v3);
+    expect(migrated.ok).toBe(true);
+    expect(migrated.data?.version).toBe(4);
+    expect(migrated.data?.questMarkerMode).toBe('tracked_only');
+    expect(migrated.data?.inventoryIngredients.hoa_sen).toBe(
+      (STARTER_INGREDIENTS.hoa_sen ?? 0) + 1,
+    );
+    expect(migrated.data?.inventoryIngredients.nuoc_mam).toBe(2);
+    expect('badBlob' in (migrated.data?.dialogueVars ?? {})).toBe(false);
+
+    // Ensure base64 image dataURLs NEVER slip into sketchedIds
+    const store = new GameStateStore(new EventBus<GameEventMap>());
+    store.addNpcAffinity('bac_nam', 72);
+    store.recordFishCaught(true);
+    store.recordPetGiven();
+    store.recordRemedyGiven();
+    store.recordRoadEventCompleted();
+    store.buyRareItem('den_long_ngoc');
+    store.recordSketchCapture('sketch_lang_an_yen_1', 'lang_an_yen', 'Làng An Yên');
+
+    const polluted = {
+      ...store.toSaveData(),
+      sketchedIds: ['sketch_lang_an_yen_1', 'data:image/png;base64,iVBORw0KGgo='],
+    };
+    const cleaned = validateAndMigrateSave(polluted);
+    expect(cleaned.ok).toBe(true);
+    expect(cleaned.data?.sketchedIds).toEqual(['sketch_lang_an_yen_1']);
+    expect(cleaned.data?.npcAffinity.bac_nam).toBe(72);
+    expect(cleaned.data?.fishCaughtCount).toBe(1);
+    expect(cleaned.data?.petsGivenCount).toBe(1);
+    expect(cleaned.data?.remediesGivenCount).toBe(1);
+    expect(cleaned.data?.roadEventsCompletedCount).toBe(1);
+    expect(cleaned.data?.rareItemsBought).toContain('den_long_ngoc');
+
+    // Reject v5
+    const future = validateAndMigrateSave({
+      version: 5,
+      playerPos: { x: 0, y: 4.2, z: -240 },
+    });
+    expect(future.ok).toBe(false);
+    expect(future.futureVersion).toBe(5);
   });
 });

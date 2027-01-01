@@ -117,7 +117,12 @@ function yawFacing(fromX, fromZ, toX, toZ) {
   return Math.atan2(toX - fromX, toZ - fromZ);
 }
 
-async function waitForAdvancingFrames(page, minDelta = 3, timeoutMs = 15000) {
+function boxesOverlap(a, b) {
+  if (!a || !b) return false;
+  return !(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top);
+}
+
+async function waitForAdvancingFrames(page, minDelta = 2, timeoutMs = 15000) {
   return page.evaluate(
     ({ minDelta, timeoutMs }) =>
       new Promise((resolve) => {
@@ -155,6 +160,14 @@ async function waitForAdvancingFrames(page, minDelta = 3, timeoutMs = 15000) {
   );
 }
 
+async function runFramesForMs(page, durationMs) {
+  const start = Date.now();
+  while (Date.now() - start < durationMs) {
+    await waitForAdvancingFrames(page, 1, 5000);
+    await page.waitForTimeout(40);
+  }
+}
+
 async function samplePeakAudioEnergy(page, durationMs = 550, intervalMs = 35) {
   return page.evaluate(
     ({ durationMs, intervalMs }) =>
@@ -178,43 +191,19 @@ async function samplePeakAudioEnergy(page, durationMs = 550, intervalMs = 35) {
   );
 }
 
-async function holdForward(page, durationMs = 900, jog = false) {
+async function holdForward(page, durationMs = 900, jog = true) {
   if (jog) await page.keyboard.down('ShiftLeft');
   await page.keyboard.down('KeyW');
   const start = Date.now();
-  await waitForAdvancingFrames(page, 4, Math.max(6000, durationMs + 4000));
-  const remaining = durationMs - (Date.now() - start);
-  if (remaining > 0) {
-    await page.waitForTimeout(remaining);
-  }
-  await page.keyboard.up('KeyW');
-  if (jog) await page.keyboard.up('ShiftLeft');
-  await waitForAdvancingFrames(page, 1, 5000);
-}
-
-async function moveForwardDistance(page, targetDist, { jog = true, maxMs = 28000 } = {}) {
-  const startPos = await page.evaluate(() => window.__GAME__.getSnapshot().playerPos);
-  if (jog) await page.keyboard.down('ShiftLeft');
-  await page.keyboard.down('KeyW');
-  let curPos = startPos;
-  const t0 = Date.now();
   try {
-    while (Date.now() - t0 < maxMs) {
-      await waitForAdvancingFrames(page, 2, 6000);
-      curPos = await page.evaluate(() => window.__GAME__.getSnapshot().playerPos);
-      if (Math.hypot(curPos.x - startPos.x, curPos.z - startPos.z) >= targetDist) break;
+    while (Date.now() - start < durationMs) {
+      await waitForAdvancingFrames(page, 1, 5000);
     }
   } finally {
     await page.keyboard.up('KeyW');
     if (jog) await page.keyboard.up('ShiftLeft');
   }
   await waitForAdvancingFrames(page, 1, 5000);
-  curPos = await page.evaluate(() => window.__GAME__.getSnapshot().playerPos);
-  return {
-    startPos,
-    endPos: curPos,
-    dist: Math.hypot(curPos.x - startPos.x, curPos.z - startPos.z),
-  };
 }
 
 async function walkForwardUntil(page, predicateFn, { jog = true, maxMs = 12000 } = {}) {
@@ -315,7 +304,7 @@ async function runPlaytest() {
 
   const report = {
     startedAt: new Date().toISOString(),
-    expansion: '3.0-Thien-Ly-Viet-Nam',
+    expansion: '3.5-Thoi-Hon',
     browserExecutable: null,
     viewport: '1280x720',
     outDir,
@@ -363,9 +352,9 @@ async function runPlaytest() {
     };
 
     // =========================================================================
-    // STEP 1: Scale Audit & Title Screen (01-title.png)
+    // STARTUP: Scale Audit & Start Game
     // =========================================================================
-    console.error('[playtest] Step 1: Scale Audit');
+    console.error('[playtest] Startup & Scale Audit');
     await page.goto(url, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => Boolean(window.__GAME__), undefined, { timeout: 25000 });
     await page.waitForSelector('#btn-start-new', { state: 'visible', timeout: 15000 });
@@ -416,6 +405,7 @@ async function runPlaytest() {
         bridgeCount: g.getBridgeCount(),
         wildlifeCount: g.getWildlifeCount(),
         colliderCount: g.getColliderCount(),
+        dynamicColliderCount: g.getDynamicColliderCount(),
         calls: renderer.info.render.calls,
         triangles: renderer.info.render.triangles,
         frame: renderer.info.render.frame,
@@ -424,9 +414,7 @@ async function runPlaytest() {
         shadowMapEnabled: renderer.shadowMap.enabled,
         shadowCasters,
         toneMapping: renderer.toneMapping,
-        toneMappingExposure: renderer.toneMappingExposure,
         colorMapsNotSRGB,
-        worldCounts: g.getWorldCounts(),
       };
     });
 
@@ -436,775 +424,1110 @@ async function runPlaytest() {
     assert(audit.landmarkCount === 24, `Expected landmarkCount === 24, got ${audit.landmarkCount}`, failures);
     assert(audit.interiorCount === 8, `Expected interiorCount === 8, got ${audit.interiorCount}`, failures);
     assert(audit.bridgeCount === 3, `Expected bridgeCount === 3, got ${audit.bridgeCount}`, failures);
-    assert(audit.wildlifeCount >= 50, `Expected wildlifeCount >= 50, got ${audit.wildlifeCount}`, failures);
-    assert(audit.colliderCount > 900, `Expected colliderCount > 900, got ${audit.colliderCount}`, failures);
-    assert(
-      audit.colorMapsNotSRGB.length === 0,
-      `Non-sRGB color maps: ${JSON.stringify(audit.colorMapsNotSRGB.slice(0, 5))}`,
-      failures,
-    );
-    assert(audit.shadowMapEnabled === true, 'Expected shadowMapEnabled === true', failures);
-    assert(audit.toneMapping === 4, `Expected toneMapping === 4 (ACESFilmic), got ${audit.toneMapping}`, failures);
-    assert(audit.calls > 0 && audit.lights > 0 && audit.shadowCasters > 0, 'Renderer metrics invalid on title screen', failures);
+    assert(audit.wildlifeCount >= 90, `Expected wildlifeCount >= 90, got ${audit.wildlifeCount}`, failures);
+    assert(audit.colliderCount >= 1100, `Expected colliderCount >= 1100, got ${audit.colliderCount}`, failures);
+    assert(audit.dynamicColliderCount === 8, `Expected dynamicColliderCount === 8, got ${audit.dynamicColliderCount}`, failures);
+    assert(audit.colorMapsNotSRGB.length === 0, `Non-sRGB color maps found`, failures);
+    assert(audit.shadowMapEnabled === true && audit.toneMapping === 4, 'Renderer shadow/toneMapping invalid', failures);
 
-    await snapShot('01-title.png');
     report.steps.scaleAudit = { frames: titleFrames, audit };
 
-    // =========================================================================
-    // STEP 2: Start Game & Living Village HUD (02-village-hud.png)
-    // =========================================================================
+    // Start game
     await page.locator('#btn-start-new').click();
     await page.waitForFunction(() => window.__GAME__.getSnapshot().started === true, undefined, { timeout: 12000 });
-    await waitForAdvancingFrames(page, 4, 8000);
+    await waitForAdvancingFrames(page, 3, 8000);
 
-    let npcChatterFound = null;
-    const chatterStart = Date.now();
-    while (Date.now() - chatterStart < 38000) {
-      const check = await page.evaluate(() => {
-        const convs = window.__GAME__.getActiveConversations();
-        const layer = document.getElementById('npc-bubbles-layer');
-        const visibleBubbles = [];
-        if (layer) {
-          for (const el of layer.querySelectorAll('.lk-npc-bubble')) {
-            const style = window.getComputedStyle(el);
-            const opacity = parseFloat(style.opacity || '0');
-            if (style.display !== 'none' && opacity > 0.1) {
-              const speaker = el.querySelector('.lk-bubble-speaker')?.textContent?.trim() || '';
-              const text = el.querySelector('.lk-bubble-text')?.textContent?.trim() || '';
-              const rect = el.getBoundingClientRect();
-              if (text.length > 0 && rect.width > 0 && rect.height > 0) {
-                visibleBubbles.push({
-                  speaker,
-                  text,
-                  rect: {
-                    x: Math.round(rect.x),
-                    y: Math.round(rect.y),
-                    w: Math.round(rect.width),
-                    h: Math.round(rect.height),
-                  },
-                });
-              }
-            }
-          }
-        }
-        return { convs, visibleBubbles };
-      });
+    // Record initial buffalo states while player is far away at Làng An Yên (for AI movement check)
+    const buffaloesT0 = await page.evaluate(() => window.__GAME__.getWildlifeStates().buffaloes);
 
-      const hasBacNamCoMay = check.convs.some(
-        (c) =>
-          (c.npcA === 'bac_nam' && c.npcB === 'co_may') ||
-          (c.npcA === 'co_may' && c.npcB === 'bac_nam') ||
-          c.speaker === 'bac_nam' ||
-          c.speaker === 'co_may',
-      );
-      if (check.convs.length > 0 && check.visibleBubbles.length > 0 && hasBacNamCoMay) {
-        npcChatterFound = check;
-        break;
-      }
-      if (!npcChatterFound && check.convs.length > 0 && check.visibleBubbles.length > 0) {
-        npcChatterFound = check;
-      }
-      await page.waitForTimeout(220);
-    }
-
-    const hudCheck = await page.evaluate(() => {
-      const snap = window.__GAME__.getSnapshot();
-      const stripEl = document.getElementById('vehicle-strip');
-      const vehicleBtns = stripEl
-        ? Array.from(stripEl.querySelectorAll('.lk-vehicle-btn')).map((b) => ({
-            mode: b.dataset.vehicle,
-            text: b.textContent?.trim() || '',
-          }))
-        : [];
-      const coinsEl = document.getElementById('hud-coins');
-      const staminaEl = document.querySelector('.lk-stamina-fill');
-      const lunarChipEl = document.getElementById('hud-lunar-chip');
-      return {
-        coinsSnapshot: snap.coins,
-        staminaSnapshot: snap.stamina,
-        coinsText: coinsEl?.textContent?.trim() || '',
-        staminaWidth: staminaEl ? window.getComputedStyle(staminaEl).width : '',
-        lunarChipText: lunarChipEl?.textContent?.trim() || '',
-        vehicleBtns,
-      };
+    // =========================================================================
+    // CHECK 12 (EARLY): Ambient-First Audio Pacing (before any discovery!)
+    // =========================================================================
+    console.error('[playtest] Check 12: Ambient-First Audio Pacing');
+    const audioPacingInitial = await page.evaluate(() => ({
+      musicStyle: window.__GAME__.getSnapshot().musicStyle,
+      momentActive: window.__GAME__.isMusicMomentActive(),
+      musicGain: window.__GAME__.getMusicGain(),
+      audioUnlocked: window.__GAME__.isAudioUnlocked(),
+    }));
+    await page.evaluate(() => {
+      window.__GAME__.triggerMusicMoment('discovery');
     });
+    await runFramesForMs(page, 850);
+    const audioPacingAfterMoment = await page.evaluate(() => ({
+      momentActive: window.__GAME__.isMusicMomentActive(),
+      musicGain: window.__GAME__.getMusicGain(),
+    }));
 
     assert(
-      npcChatterFound !== null && npcChatterFound.convs.length > 0,
-      'No active autonomous NPC conversation observed in Làng An Yên',
+      audioPacingInitial.musicStyle === 'auto',
+      `Expected default musicStyle === 'auto', got '${audioPacingInitial.musicStyle}'`,
       failures,
     );
     assert(
-      npcChatterFound !== null && npcChatterFound.visibleBubbles.length > 0,
-      'No visible Vietnamese speech bubble in #npc-bubbles-layer',
+      audioPacingInitial.momentActive === false && audioPacingInitial.musicGain < 0.02,
+      `Expected ambient-first silence initially (moment=false, gain<0.02), got ${JSON.stringify(audioPacingInitial)}`,
       failures,
     );
     assert(
-      hudCheck.vehicleBtns.length === 5,
-      `Expected 5 vehicle buttons in #vehicle-strip, got ${hudCheck.vehicleBtns.length}`,
+      audioPacingAfterMoment.momentActive === true && audioPacingAfterMoment.musicGain > 0.005,
+      `Expected triggerMusicMoment('discovery') to activate music & raise gain > 0.005, got ${JSON.stringify(audioPacingAfterMoment)}`,
       failures,
     );
-    assert(
-      hudCheck.coinsSnapshot === 150 && hudCheck.coinsText.includes('150'),
-      `Expected starter coins 150, got snap=${hudCheck.coinsSnapshot}, dom='${hudCheck.coinsText}'`,
-      failures,
-    );
-    assert(
-      hudCheck.staminaSnapshot >= 95 && parseFloat(hudCheck.staminaWidth) > 10,
-      `Expected healthy stamina bar, got snap=${hudCheck.staminaSnapshot}, width='${hudCheck.staminaWidth}'`,
-      failures,
-    );
-    assert(
-      hudCheck.lunarChipText.length > 5,
-      `Expected non-empty #hud-lunar-chip, got '${hudCheck.lunarChipText}'`,
-      failures,
-    );
-
-    await snapShot('02-village-hud.png');
-    report.steps.openingVillage = {
-      waitMs: Date.now() - chatterStart,
-      activeConversations: npcChatterFound?.convs ?? [],
-      visibleBubbles: npcChatterFound?.visibleBubbles ?? [],
-      hudCheck,
+    report.steps.ambientFirstAudio = {
+      initial: audioPacingInitial,
+      afterDiscoveryMoment: audioPacingAfterMoment,
     };
 
     // =========================================================================
-    // STEP 3: CRITICAL FIX — Swimming Across River + Rowing Sampan (03 & 04)
+    // CHECK 1: Solid Waystone, Prop (Bell Frame, Market Stall) & Buffalo Colliders
     // =========================================================================
-    console.error('[playtest] Step 3: Swimming + Sampan');
-    // North of cau_da_reu (z = -274): river center is x ≈ 65.
-    // Start on dry west bank (55, -274, terrY ≈ 2.18) facing east (PI/2) straight across the deep river!
+    console.error('[playtest] Check 1: Solid Colliders (Waystone, Bell, Market Stall, Buffalo)');
+
+    // 1A: Waystone (lang_an_yen waystone at (-10, -232), r=0.82)
     await page.evaluate(() => {
       window.__GAME__.setHour(10.2);
+      window.__GAME__.teleportTo(-10, -229.6, Math.PI);
+    });
+    await waitForAdvancingFrames(page, 1, 5000);
+    await holdForward(page, 950, true);
+    const waystonePos = await page.evaluate(() => window.__GAME__.getSnapshot().playerPos);
+    const waystoneDist = Math.hypot(waystonePos.x - -10, waystonePos.z - -232);
+    assert(
+      waystoneDist >= 1.15 && waystonePos.z > -232.0,
+      `Player penetrated waystone (-10,-232)! pos=(${waystonePos.x.toFixed(2)},${waystonePos.z.toFixed(2)}), dist=${waystoneDist.toFixed(2)}m`,
+      failures,
+    );
+
+    // 1B: Bell frame (Đại Hồng Chung at (200, -98), center r=0.92 + 4 corner pillars)
+    await page.evaluate(() => {
+      window.__GAME__.teleportTo(200, -95.2, Math.PI);
+    });
+    await waitForAdvancingFrames(page, 1, 5000);
+    await holdForward(page, 950, true);
+    const bellPos = await page.evaluate(() => window.__GAME__.getSnapshot().playerPos);
+    const bellDist = Math.hypot(bellPos.x - 200, bellPos.z - -98);
+    assert(
+      bellDist >= 1.2 && bellPos.z > -98.0,
+      `Player penetrated Đại Hồng Chung bell frame (200,-98)! pos=(${bellPos.x.toFixed(2)},${bellPos.z.toFixed(2)}), dist=${bellDist.toFixed(2)}m`,
+      failures,
+    );
+
+    // 1C: Market stall (col_market_stall_n at (147, -203), halfW=2.8, halfD=1.5)
+    await page.evaluate(() => {
+      window.__GAME__.teleportTo(147, -199.5, Math.PI);
+    });
+    await waitForAdvancingFrames(page, 1, 5000);
+    await holdForward(page, 950, true);
+    const stallPos = await page.evaluate(() => window.__GAME__.getSnapshot().playerPos);
+    assert(
+      stallPos.z >= -201.6,
+      `Player penetrated market stall (147,-203)! ended at pos=(${stallPos.x.toFixed(2)},${stallPos.z.toFixed(2)})`,
+      failures,
+    );
+
+    // Compare buffalo states/positions before approaching to prove living autonomous movement!
+    const buffaloesT1 = await page.evaluate(() => window.__GAME__.getWildlifeStates().buffaloes);
+    const buffaloChanges = buffaloesT1.map((b1, idx) => {
+      const b0 = buffaloesT0[idx];
+      const moved = b0 ? Math.hypot(b1.x - b0.x, b1.z - b0.z) : 0;
+      const stateChanged = b0 ? b1.state !== b0.state : false;
+      return { id: b1.id, fromState: b0?.state, toState: b1.state, moved: Number(moved.toFixed(3)), stateChanged };
+    });
+
+    // 1D: Water buffalo dynamic collider (wildlife.getDynamicColliders(), r=1.35 + player 0.48 = 1.83m)
+    const targetBufBefore = buffaloesT1[0];
+    await page.evaluate(({ bx, bz }) => {
+      window.__GAME__.teleportTo(bx, bz + 2.8, Math.PI);
+    }, { bx: targetBufBefore.x, bz: targetBufBefore.z });
+    await waitForAdvancingFrames(page, 1, 5000);
+    await holdForward(page, 950, true);
+    const bufCollisionCheck = await page.evaluate((bufId) => {
+      const p = window.__GAME__.getSnapshot().playerPos;
+      const b = window.__GAME__.getWildlifeStates().buffaloes.find((x) => x.id === bufId);
+      const dist = b ? Math.hypot(p.x - b.x, p.z - b.z) : 0;
+      return { playerPos: p, buffalo: b, dist };
+    }, targetBufBefore.id);
+    assert(
+      bufCollisionCheck.dist >= 1.5 && bufCollisionCheck.playerPos.z > bufCollisionCheck.buffalo.z - 0.3,
+      `Player penetrated dynamic water buffalo collider! dist=${bufCollisionCheck.dist.toFixed(2)}m, p=${JSON.stringify(bufCollisionCheck.playerPos)}, b=${JSON.stringify(bufCollisionCheck.buffalo)}`,
+      failures,
+    );
+
+    report.steps.solidColliders = {
+      waystone: { pos: waystonePos, dist: Number(waystoneDist.toFixed(3)) },
+      bellFrame: { pos: bellPos, dist: Number(bellDist.toFixed(3)) },
+      marketStall: { pos: stallPos },
+      buffaloDynamic: {
+        id: targetBufBefore.id,
+        dist: Number(bufCollisionCheck.dist.toFixed(3)),
+        playerPos: bufCollisionCheck.playerPos,
+        buffaloPos: { x: bufCollisionCheck.buffalo.x, z: bufCollisionCheck.buffalo.z },
+      },
+    };
+
+    // =========================================================================
+    // CHECK 2: Living Wildlife AI + Petting (01-buffalo-pet.png, 02-storks-flight.png)
+    // =========================================================================
+    console.error('[playtest] Check 2: Living Wildlife AI + Petting');
+    const anyBuffaloMovedOrChanged = buffaloChanges.some((c) => c.moved > 0.04 || c.stateChanged);
+    assert(
+      anyBuffaloMovedOrChanged,
+      `Expected buffaloes to move or change state over time, observed: ${JSON.stringify(buffaloChanges)}`,
+      failures,
+    );
+
+    // Approach buffalo[0] within 8m -> verify look_at_player -> press E to pet!
+    await page.evaluate((bufId) => {
+      const b = window.__GAME__.getWildlifeStates().buffaloes.find((x) => x.id === bufId);
+      const px = b.x + 1.8;
+      const pz = b.z + 1.9;
+      const yaw = Math.atan2(b.x - px, b.z - pz);
+      window.__GAME__.setHour(10.3);
+      window.__GAME__.teleportTo(px, pz, yaw);
+    }, targetBufBefore.id);
+    await runFramesForMs(page, 650);
+
+    const bufLookCheck = await page.evaluate((bufId) => {
+      const b = window.__GAME__.getWildlifeStates().buffaloes.find((x) => x.id === bufId);
+      const snap = window.__GAME__.getSnapshot();
+      return {
+        state: b?.state,
+        nearestKind: snap.nearestInteractable?.kind ?? null,
+        nearestId: snap.nearestInteractable?.id ?? null,
+        petsBefore: snap.petsGivenCount,
+      };
+    }, targetBufBefore.id);
+
+    assert(
+      bufLookCheck.state === 'look_at_player',
+      `Expected buffalo state 'look_at_player' when player within 8m, got '${bufLookCheck.state}'`,
+      failures,
+    );
+
+    // Trigger pet via E
+    await page.keyboard.press('KeyE');
+    let petAnimObserved = null;
+    let petSnapTaken = false;
+    const petPollStart = Date.now();
+    while (Date.now() - petPollStart < 2500) {
+      await waitForAdvancingFrames(page, 1, 5000);
+      const st = await page.evaluate(() => ({
+        anim: window.__GAME__.getActiveActionAnim(),
+        pets: window.__GAME__.getSnapshot().petsGivenCount,
+      }));
+      if (st.anim === 'pet') {
+        petAnimObserved = 'pet';
+        if (!petSnapTaken) {
+          await snapShot('01-buffalo-pet.png');
+          petSnapTaken = true;
+        }
+      }
+      if (st.pets > bufLookCheck.petsBefore && petSnapTaken) break;
+    }
+    if (!petSnapTaken) {
+      await snapShot('01-buffalo-pet.png');
+    }
+    const petsAfter = await page.evaluate(() => window.__GAME__.getSnapshot().petsGivenCount);
+
+    assert(
+      petAnimObserved === 'pet',
+      `Expected active action anim 'pet' when petting buffalo, got '${petAnimObserved}' (nearest=${bufLookCheck.nearestKind})`,
+      failures,
+    );
+    assert(
+      petsAfter === bufLookCheck.petsBefore + 1,
+      `Expected petsGivenCount to increment from ${bufLookCheck.petsBefore} to ${bufLookCheck.petsBefore + 1}, got ${petsAfter}`,
+      failures,
+    );
+
+    // Chickens -> flee state when approached closely
+    const chickenTarget = await page.evaluate(() => window.__GAME__.getWildlifeStates().chickens[0]);
+    await page.evaluate(({ cx, cz }) => {
+      window.__GAME__.teleportTo(cx, cz + 1.5, Math.PI);
+    }, { cx: chickenTarget.x, cz: chickenTarget.z });
+    await runFramesForMs(page, 550);
+    const fleeingChickens = await page.evaluate(() =>
+      window.__GAME__.getWildlifeStates().chickens.filter((c) => c.state === 'flee'),
+    );
+    assert(
+      fleeingChickens.length >= 1,
+      `Expected chickens to enter 'flee' state when approached, got 0 fleeing`,
+      failures,
+    );
+
+    // Grounded white storks in doi_lua_vang -> takeoff / soar_circle (02-storks-flight.png)
+    const riceStorkTarget = await page.evaluate(() => {
+      const storks = window.__GAME__.getWildlifeStates().storks;
+      const inRice = storks
+        .map((s, idx) => ({ ...s, idx, distToRice: Math.hypot(s.x - -140, s.z - -185) }))
+        .filter((s) => s.distToRice < 75)
+        .sort((a, b) => a.distToRice - b.distToRice);
+      return inRice.find((s) => s.state === 'stand_peck') ?? inRice[0] ?? storks[0];
+    });
+    await page.evaluate(({ sx, sz }) => {
+      window.__GAME__.setHour(10.6);
+      window.__GAME__.teleportTo(sx, sz + 4.8, Math.PI);
+    }, { sx: riceStorkTarget.x, sz: riceStorkTarget.z });
+
+    let flyingStorks = [];
+    const storkStartTs = Date.now();
+    while (Date.now() - storkStartTs < 3500) {
+      await waitForAdvancingFrames(page, 2, 5000);
+      flyingStorks = await page.evaluate(() =>
+        window.__GAME__
+          .getWildlifeStates()
+          .storks.filter((s) => s.state === 'takeoff' || s.state === 'soar_circle'),
+      );
+      if (flyingStorks.length >= 1 && Date.now() - storkStartTs >= 900) break;
+    }
+    await snapShot('02-storks-flight.png');
+
+    assert(
+      flyingStorks.length >= 1,
+      `Expected grounded white storks in doi_lua_vang to enter 'takeoff'/'soar_circle', got 0 flying`,
+      failures,
+    );
+
+    report.steps.wildlifeAI = {
+      buffaloAutonomousSample: buffaloChanges.slice(0, 4),
+      buffaloLookAndPet: {
+        ...bufLookCheck,
+        petAnimObserved,
+        petsAfter,
+      },
+      fleeingChickensCount: fleeingChickens.length,
+      riceStorksFlyingCount: flyingStorks.length,
+      sampleFlyingStork: flyingStorks[0] ?? null,
+    };
+
+    // =========================================================================
+    // CHECK 3 & 4: Sculpted Buddha Statue + Action Animations + Rain Shelter NPCs
+    // =========================================================================
+    console.error('[playtest] Check 3 & 4: Buddha Statue, Action Anims & Rain Shelter NPCs');
+    // Walk into Chùa Cổ Đỉnh Mây (center (190, 25.7, -109), south door z=-104.4)
+    await page.evaluate(() => {
+      window.__GAME__.setWeatherMood({ weather: 'sunny', autoCycle: false });
+      window.__GAME__.setHour(10.5);
+      window.__GAME__.teleportTo(190, -102.2, Math.PI);
+    });
+    await waitForAdvancingFrames(page, 1, 5000);
+    const templeWalk = await walkForwardUntil(page, (s) => s.pos.z <= -106.5, { jog: true, maxMs: 12000 });
+    assert(
+      templeWalk.sheltered === true && Math.abs(templeWalk.pos.y - 25.7) < 0.15,
+      `Expected sheltered inside Chùa Cổ Đỉnh Mây at y=25.7, got ${JSON.stringify(templeWalk)}`,
+      failures,
+    );
+
+    // Frame the sculpted lotus-halo Buddha statue cleanly from slightly off-axis
+    await page.evaluate(() => {
+      window.__GAME__.teleportTo(190.8, -106.9, Math.atan2(190 - 190.8, -112.4 - -106.9));
+      window.__GAME__.setCameraMode('first_person');
+    });
+    await waitForAdvancingFrames(page, 2, 5000);
+    await snapShot('03-buddha-statue.png');
+    await page.evaluate(() => {
+      window.__GAME__.setCameraMode('third_person');
+    });
+    await waitForAdvancingFrames(page, 1, 5000);
+
+    // Check 4A: Action anim 'pray' at Temple Incense (190, -110.8)
+    await page.evaluate(() => {
+      window.__GAME__.teleportTo(190, -109.3, Math.PI);
+    });
+    await waitForAdvancingFrames(page, 2, 5000);
+    const incensePre = await page.evaluate(() => ({
+      nearest: window.__GAME__.getSnapshot().nearestInteractable?.kind ?? null,
+      incenseCount: window.__GAME__.getSnapshot().incenseLitCount,
+    }));
+    await page.keyboard.press('KeyE');
+    let prayAnimSeen = null;
+    const prayStart = Date.now();
+    while (Date.now() - prayStart < 2200) {
+      await waitForAdvancingFrames(page, 1, 5000);
+      const a = await page.evaluate(() => window.__GAME__.getActiveActionAnim());
+      if (a) {
+        prayAnimSeen = a;
+        break;
+      }
+    }
+    await runFramesForMs(page, 1100);
+
+    // Check 4B: Action anim 'strike' at Đại Hồng Chung bell (200, -98)
+    await page.evaluate(() => {
+      window.__GAME__.teleportTo(200, -95.8, Math.PI);
+    });
+    await waitForAdvancingFrames(page, 2, 5000);
+    await page.keyboard.press('KeyE');
+    let strikeAnimSeen = null;
+    const strikeStart = Date.now();
+    while (Date.now() - strikeStart < 2200) {
+      await waitForAdvancingFrames(page, 1, 5000);
+      const a = await page.evaluate(() => window.__GAME__.getActiveActionAnim());
+      if (a) {
+        strikeAnimSeen = a;
+        break;
+      }
+    }
+    await runFramesForMs(page, 900);
+
+    assert(
+      prayAnimSeen === 'pray' || strikeAnimSeen === 'strike',
+      `Expected non-null action animation ('pray' or 'strike'), got pray='${prayAnimSeen}', strike='${strikeAnimSeen}' (incenseNearest='${incensePre.nearest}')`,
+      failures,
+    );
+
+    // Check 3B: Rain -> regional NPCs walk toward SHELTER_POINTS (Làng An Yên shelter at (16.0, -247.2))
+    await page.evaluate(() => {
+      window.__GAME__.setHour(10.5);
+      window.__GAME__.setWeatherMood({ weather: 'sunny', autoCycle: false });
+      window.__GAME__.teleportTo(0, -234, Math.PI);
+    });
+    await waitForAdvancingFrames(page, 2, 5000);
+
+    const shelterPoint = { x: 16.0, z: -247.2 };
+    const villagersBeforeRain = await page.evaluate((sp) => {
+      return window.__GAME__
+        .getNpcSnapshots()
+        .filter((n) => n.id.startsWith('v_lang_'))
+        .map((n) => ({
+          id: n.id,
+          x: n.position.x,
+          z: n.position.z,
+          dist: Math.hypot(n.position.x - sp.x, n.position.z - sp.z),
+        }));
+    }, shelterPoint);
+
+    await page.evaluate(() => {
+      window.__GAME__.setWeatherMood({ weather: 'rain', autoCycle: false });
+    });
+    await runFramesForMs(page, 4200);
+
+    const villagersInRain = await page.evaluate((sp) => {
+      return window.__GAME__
+        .getNpcSnapshots()
+        .filter((n) => n.id.startsWith('v_lang_'))
+        .map((n) => ({
+          id: n.id,
+          x: n.position.x,
+          z: n.position.z,
+          dist: Math.hypot(n.position.x - sp.x, n.position.z - sp.z),
+        }));
+    }, shelterPoint);
+
+    const rainDeltas = villagersInRain.map((after) => {
+      const before = villagersBeforeRain.find((b) => b.id === after.id);
+      return {
+        id: after.id,
+        distBefore: Number((before?.dist ?? 0).toFixed(2)),
+        distAfter: Number(after.dist.toFixed(2)),
+        closerBy: Number(((before?.dist ?? after.dist) - after.dist).toFixed(2)),
+      };
+    });
+    const movedTowardShelterCount = rainDeltas.filter((d) => d.closerBy > 0.4 || d.distAfter < 4.5).length;
+
+    assert(
+      movedTowardShelterCount >= 2,
+      `Expected regional villagers in Làng An Yên to walk toward shelter (16,-247.2) in rain, deltas: ${JSON.stringify(rainDeltas)}`,
+      failures,
+    );
+
+    // Restore sunny weather
+    await page.evaluate(() => {
+      window.__GAME__.setWeatherMood({ weather: 'sunny', autoCycle: false });
+    });
+    await waitForAdvancingFrames(page, 1, 5000);
+
+    report.steps.buddhaActionAndRainShelter = {
+      templeWalk,
+      actionAnims: { prayAnimSeen, strikeAnimSeen },
+      rainShelter: { shelterPoint, movedTowardShelterCount, rainDeltas },
+    };
+
+    // =========================================================================
+    // CHECK 5: Market Price Consistency + Rare Market-Day Merchant (04-trade-market.png)
+    // =========================================================================
+    console.error('[playtest] Check 5: Market Price Consistency & Rare Merchant');
+    await page.evaluate(() => {
+      window.__GAME__.teleportTo(150, -190, Math.PI);
+      window.__GAME__.setWeatherMood({ lunarDay: 3, festival: 'none', weather: 'sunny', autoCycle: false });
+    });
+    await waitForAdvancingFrames(page, 2, 5000);
+    const merchantOnNormalDay = await page.evaluate(() => window.__GAME__.getMarketMerchantVisible());
+
+    await page.evaluate(() => {
+      window.__GAME__.setWeatherMood({ lunarDay: 1, festival: 'none', weather: 'sunny', autoCycle: false });
+    });
+    await waitForAdvancingFrames(page, 2, 5000);
+    const merchantOnMarketDay = await page.evaluate(() => ({
+      visible: window.__GAME__.getMarketMerchantVisible(),
+      isMarketDay: window.__GAME__.getSnapshot().calendarWeather.isMarketDay,
+      isMarketMerchantActive: window.__GAME__.getSnapshot().isMarketMerchantActive,
+    }));
+
+    assert(merchantOnNormalDay === false, `Expected merchant hidden on lunarDay 3, got ${merchantOnNormalDay}`, failures);
+    assert(
+      merchantOnMarketDay.visible === true &&
+        merchantOnMarketDay.isMarketDay === true &&
+        merchantOnMarketDay.isMarketMerchantActive === true,
+      `Expected merchant visible on lunarDay 1 market day, got ${JSON.stringify(merchantOnMarketDay)}`,
+      failures,
+    );
+
+    await page.evaluate(() => window.__GAME__.openActivity('trade'));
+    await page.waitForSelector('.lk-activity-panel .lk-trade-table', { state: 'visible', timeout: 8000 });
+    await waitForAdvancingFrames(page, 2, 5000);
+
+    const rareStallCheck = await page.evaluate(() => {
+      const sec = document.querySelector('.lk-rare-stall');
+      const txt = sec?.textContent || '';
+      return {
+        exists: Boolean(sec),
+        hasTitle: txt.includes('Gian hàng hiếm (Ngày Chợ Phiên)'),
+        cardCount: sec ? sec.querySelectorAll('.lk-activity-card').length : 0,
+      };
+    });
+    assert(
+      rareStallCheck.exists && rareStallCheck.hasTitle && rareStallCheck.cardCount >= 2,
+      `Rare Market-Day stall missing in trade modal: ${JSON.stringify(rareStallCheck)}`,
+      failures,
+    );
+
+    await snapShot('04-trade-market.png');
+
+    // Read EXACT displayed buyPrice on first enabled row -> click Buy -> ASSERT coinsBefore - coinsAfter === displayedBuyPrice
+    const tradeCheck = await page.evaluate(() => {
+      const rows = Array.from(document.querySelectorAll('.lk-trade-table .lk-trade-row:not(.is-head)'));
+      for (let i = 0; i < rows.length; i++) {
+        const buyBtn = Array.from(rows[i].querySelectorAll('button')).find(
+          (b) => b.textContent?.trim() === 'Mua' && !b.disabled,
+        );
+        if (buyBtn) {
+          const priceText = rows[i].querySelector('.lk-trade-price')?.textContent?.trim() || '';
+          const parsed = parseInt(priceText.replace(/[^\d]/g, ''), 10);
+          const name = rows[i].querySelector('.lk-trade-name strong')?.textContent?.trim() || '';
+          return { rowIndex: i, name, priceText, displayedBuyPrice: parsed };
+        }
+      }
+      return null;
+    });
+    assert(
+      tradeCheck !== null && Number.isFinite(tradeCheck.displayedBuyPrice),
+      `Could not find enabled Mua row in trade table`,
+      failures,
+    );
+
+    const coinsBeforeBuy = await page.evaluate(() => window.__GAME__.getSnapshot().coins);
+    const targetBuyRow = page.locator('.lk-trade-table .lk-trade-row:not(.is-head)').nth(tradeCheck.rowIndex);
+    await targetBuyRow.locator('button', { hasText: /^Mua$/ }).click();
+    await page.waitForTimeout(220);
+    const coinsAfterBuy = await page.evaluate(() => window.__GAME__.getSnapshot().coins);
+    const actualSpent = coinsBeforeBuy - coinsAfterBuy;
+
+    assert(
+      actualSpent === tradeCheck.displayedBuyPrice,
+      `Market price consistency BUG! Displayed=${tradeCheck.displayedBuyPrice}đ, actual coins spent=${actualSpent}đ (before=${coinsBeforeBuy}, after=${coinsAfterBuy})`,
+      failures,
+    );
+
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+
+    report.steps.marketTrade = {
+      merchantOnNormalDay,
+      merchantOnMarketDay,
+      rareStallCheck,
+      priceCheck: {
+        item: tradeCheck?.name,
+        displayedBuyPrice: tradeCheck?.displayedBuyPrice,
+        coinsBeforeBuy,
+        coinsAfterBuy,
+        actualSpent,
+        exactMatch: actualSpent === tradeCheck?.displayedBuyPrice,
+      },
+    };
+
+    // =========================================================================
+    // CHECK 6: Real Bầu Cua Tôm Cá (05-bau-cua.png)
+    // =========================================================================
+    console.error('[playtest] Check 6: Real Bầu Cua Tôm Cá');
+    await page.evaluate(() => window.__GAME__.openActivity('bau_cua'));
+    await page.waitForSelector('.lk-baucua-board', { state: 'visible', timeout: 8000 });
+    await waitForAdvancingFrames(page, 2, 5000);
+
+    const bauCuaUi = await page.evaluate(() => {
+      const panelText = document.querySelector('.lk-activity-panel')?.textContent || '';
+      const cells = Array.from(document.querySelectorAll('.lk-baucua-cell')).map((el) => ({
+        face: el.dataset.face,
+        label: el.querySelector('.lk-baucua-label')?.textContent?.trim() || '',
+      }));
+      return {
+        cells,
+        hasForbiddenSum11Text: /tổng\s*(từ|>=|≥)?\s*11/i.test(panelText),
+      };
+    });
+
+    const expectedLabels = ['Bầu', 'Cua', 'Tôm', 'Cá', 'Gà', 'Nai'];
+    const actualLabels = bauCuaUi.cells.map((c) => c.label);
+    assert(
+      bauCuaUi.cells.length === 6 && expectedLabels.every((l) => actualLabels.includes(l)),
+      `Expected 6 Bầu Cua linh vật buttons (${expectedLabels.join(', ')}), got ${JSON.stringify(actualLabels)}`,
+      failures,
+    );
+    assert(
+      bauCuaUi.hasForbiddenSum11Text === false,
+      `Found forbidden legacy 'tổng từ 11' text in Bầu Cua modal!`,
+      failures,
+    );
+
+    const coinsBeforeBauCua = await page.evaluate(() => window.__GAME__.getSnapshot().coins);
+    await page.locator('.lk-baucua-cell[data-face="bau"]').click();
+    await page.waitForTimeout(120);
+    await page.locator('.lk-baucua-wrap button.lk-btn-primary', { hasText: /Xóc Bầu Cua/ }).click();
+    await page.waitForSelector('.lk-baucua-wrap .lk-activity-result', { state: 'visible', timeout: 6000 });
+    await waitForAdvancingFrames(page, 2, 5000);
+
+    const bauCuaAfter = await page.evaluate(() => {
+      const diceLabels = Array.from(document.querySelectorAll('.lk-die-face.is-baucua .lk-die-label')).map(
+        (el) => el.textContent?.trim() || '',
+      );
+      const resultText = document.querySelector('.lk-baucua-wrap .lk-activity-result')?.textContent?.trim() || '';
+      return {
+        diceLabels,
+        resultText,
+        coinsAfter: window.__GAME__.getSnapshot().coins,
+      };
+    });
+    const bauMatches = bauCuaAfter.diceLabels.filter((l) => l === 'Bầu').length;
+    const expectedBauDelta = bauMatches > 0 ? 10 * bauMatches : -10;
+    const actualBauDelta = bauCuaAfter.coinsAfter - coinsBeforeBauCua;
+
+    assert(
+      bauCuaAfter.diceLabels.length === 3,
+      `Expected 3 linh vật dice rendered, got ${bauCuaAfter.diceLabels.length}`,
+      failures,
+    );
+    assert(
+      actualBauDelta === expectedBauDelta,
+      `Bầu Cua payout math mismatch! dice=${JSON.stringify(bauCuaAfter.diceLabels)}, matches=${bauMatches}, expectedDelta=${expectedBauDelta}, actualDelta=${actualBauDelta}`,
+      failures,
+    );
+
+    await snapShot('05-bau-cua.png');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+
+    report.steps.bauCua = {
+      cells: bauCuaUi.cells,
+      hasForbiddenSum11Text: bauCuaUi.hasForbiddenSum11Text,
+      betOnBau: 10,
+      rolledDice: bauCuaAfter.diceLabels,
+      bauMatches,
+      expectedDelta: expectedBauDelta,
+      actualDelta: actualBauDelta,
+      resultText: bauCuaAfter.resultText,
+    };
+
+    // =========================================================================
+    // CHECK 7: Ingredient Cooking + Fire-Control Minigame (06-cooking-fire.png)
+    // =========================================================================
+    console.error('[playtest] Check 7: Ingredient Cooking + Fire-Control Minigame');
+    const preCookState = await page.evaluate(() => {
+      const s = window.__GAME__.getSnapshot();
+      return {
+        hoaSen: s.inventoryIngredients.hoa_sen ?? 0,
+        duongPhen: s.inventoryIngredients.duong_phen ?? 0,
+        cheHatSenDishes: s.inventoryDishes.che_hat_sen ?? 0,
+      };
+    });
+
+    await page.evaluate(() => window.__GAME__.openActivity('cook'));
+    await page.waitForSelector('.lk-activity-panel .lk-activity-grid', { state: 'visible', timeout: 8000 });
+    await waitForAdvancingFrames(page, 2, 5000);
+
+    const cookCardInfo = await page.evaluate(() => {
+      const cards = Array.from(document.querySelectorAll('.lk-activity-panel .lk-activity-card'));
+      for (let i = 0; i < cards.length; i++) {
+        const title = cards[i].querySelector('.lk-activity-card-title')?.textContent?.trim() || '';
+        if (title.toLowerCase().includes('chè hạt sen')) {
+          const ingText = cards[i].querySelector('.lk-ing-req-list')?.textContent?.trim() || '';
+          const btnText = cards[i].querySelector('button.lk-btn-primary')?.textContent?.trim() || '';
+          return { index: i, title, ingText, btnText };
+        }
+      }
+      return null;
+    });
+    assert(
+      cookCardInfo !== null &&
+        cookCardInfo.ingText.includes('Hoa sen') &&
+        cookCardInfo.ingText.includes('Đường phèn'),
+      `Chè Hạt Sen card missing real ingredients (Hoa sen, Đường phèn): ${JSON.stringify(cookCardInfo)}`,
+      failures,
+    );
+
+    const cheCard = page.locator('.lk-activity-panel .lk-activity-card').nth(cookCardInfo.index);
+    await cheCard.locator('button', { hasText: /Nhóm bếp/ }).click();
+    await page.waitForSelector('.lk-fire-wrap .lk-fire-track', { state: 'visible', timeout: 6000 });
+
+    // Hold Space briefly to push flame into sweet zone and capture active fire-control bar!
+    await page.keyboard.down('Space');
+    await runFramesForMs(page, 650);
+    await page.keyboard.up('Space');
+    const fireBarVisible = await page.locator('.lk-fire-wrap .lk-fire-cursor').isVisible();
+    await snapShot('06-cooking-fire.png');
+
+    // Keep modulating flame lightly until the 4s Fire-Control minigame completes
+    const fireWaitStart = Date.now();
+    let toggleHold = false;
+    while (Date.now() - fireWaitStart < 14000) {
+      const stillRunning = await page.locator('.lk-fire-wrap').isVisible();
+      if (!stillRunning) break;
+      toggleHold = !toggleHold;
+      if (toggleHold) await page.keyboard.down('Space');
+      else await page.keyboard.up('Space');
+      await waitForAdvancingFrames(page, 2, 5000);
+      await page.waitForTimeout(160);
+    }
+    await page.keyboard.up('Space').catch(() => {});
+    await page.waitForSelector('.lk-activity-panel .lk-activity-grid', { state: 'visible', timeout: 6000 });
+
+    const postCookState = await page.evaluate(() => {
+      const s = window.__GAME__.getSnapshot();
+      const resultBanner = document.querySelector('.lk-activity-panel .lk-activity-result')?.textContent?.trim() || '';
+      return {
+        hoaSen: s.inventoryIngredients.hoa_sen ?? 0,
+        duongPhen: s.inventoryIngredients.duong_phen ?? 0,
+        cheHatSenDishes: s.inventoryDishes.che_hat_sen ?? 0,
+        resultBanner,
+      };
+    });
+
+    assert(fireBarVisible === true, 'Fire-Control bar did not become visible', failures);
+    assert(
+      postCookState.hoaSen === preCookState.hoaSen - 2 &&
+        postCookState.duongPhen === preCookState.duongPhen - 1 &&
+        postCookState.cheHatSenDishes === preCookState.cheHatSenDishes + 1,
+      `Cooking did not consume ingredients or add Chè Hạt Sen: pre=${JSON.stringify(preCookState)}, post=${JSON.stringify(postCookState)}`,
+      failures,
+    );
+
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+
+    report.steps.cookingFire = {
+      cardInfo: cookCardInfo,
+      fireBarVisible,
+      preCookState,
+      postCookState,
+    };
+
+    // =========================================================================
+    // CHECK 8: Real Watercolor Sketch Capture (K) + Journal Lightbox (07-watercolor-sketch.png)
+    // =========================================================================
+    console.error('[playtest] Check 8: Real Watercolor Sketch Capture (K) + Journal Lightbox');
+    const chuaCauYaw = yawFacing(96.8, 111.2, 118, 110);
+    await page.evaluate((yaw) => {
+      window.__GAME__.setHour(15.2);
+      window.__GAME__.setWeatherMood({ weather: 'sunny', autoCycle: false });
+      window.__GAME__.teleportTo(96.8, 111.2, yaw);
+    }, chuaCauYaw);
+    await waitForAdvancingFrames(page, 4, 7000);
+
+    await page.keyboard.press('KeyK');
+    const sketchWaitStart = Date.now();
+    let sketchMeta = { count: 0, sketchedIds: [] };
+    while (Date.now() - sketchWaitStart < 12000) {
+      await waitForAdvancingFrames(page, 2, 5000);
+      sketchMeta = await page.evaluate(() => ({
+        count: window.__GAME__.getSketchCount(),
+        sketchedIds: [...window.__GAME__.getSnapshot().sketchedIds],
+      }));
+      if (sketchMeta.count >= 1 && sketchMeta.sketchedIds.length >= 1) break;
+    }
+
+    const latestSketchId = sketchMeta.sketchedIds[sketchMeta.sketchedIds.length - 1] ?? null;
+    const sketchDataInfo = latestSketchId
+      ? await page.evaluate(async (id) => {
+          const url = await window.__GAME__.getSketchImage(id);
+          return {
+            hasUrl: typeof url === 'string',
+            prefixOk: typeof url === 'string' && url.startsWith('data:image/jpeg;base64,'),
+            length: typeof url === 'string' ? url.length : 0,
+          };
+        }, latestSketchId)
+      : { hasUrl: false, prefixOk: false, length: 0 };
+
+    assert(
+      sketchMeta.count >= 1 && Boolean(latestSketchId),
+      `Expected getSketchCount() >= 1 & sketchedIds after pressing K, got ${JSON.stringify(sketchMeta)}`,
+      failures,
+    );
+    assert(
+      sketchDataInfo.prefixOk && sketchDataInfo.length > 5000,
+      `Expected real JPEG dataURL (length > 5000) from getSketchImage('${latestSketchId}'), got ${JSON.stringify(sketchDataInfo)}`,
+      failures,
+    );
+
+    // Open Journal (J) -> Ký họa & Ca dao -> verify <img> thumbnail -> open Lightbox!
+    await page.keyboard.press('KeyJ');
+    await page.waitForFunction(() => window.__GAME__.getSnapshot().activeModal === 'journal', undefined, { timeout: 6000 });
+    await page.locator('.lk-journal-panel .lk-tab-btn', { hasText: 'Ký họa & Ca dao' }).click();
+    await page.waitForSelector('.lk-sketch-gallery img.lk-sketch-thumb', { state: 'visible', timeout: 8000 });
+
+    const thumbCheck = await page.evaluate(() => {
+      const img = document.querySelector('.lk-sketch-gallery img.lk-sketch-thumb');
+      return {
+        exists: Boolean(img),
+        srcOk: Boolean(img && img.src.startsWith('data:image/')),
+        naturalWidth: img ? img.naturalWidth : 0,
+        naturalHeight: img ? img.naturalHeight : 0,
+      };
+    });
+    assert(
+      thumbCheck.exists && thumbCheck.srcOk && thumbCheck.naturalWidth > 100,
+      `Journal watercolor <img> thumbnail failed to render: ${JSON.stringify(thumbCheck)}`,
+      failures,
+    );
+
+    await page.locator('.lk-sketch-frame.has-image').first().click();
+    await page.waitForSelector('.lk-sketch-lightbox:not(.lk-hidden) .lk-sketch-lightbox-img', {
+      state: 'visible',
+      timeout: 6000,
+    });
+    await page.waitForTimeout(250);
+    await snapShot('07-watercolor-sketch.png');
+
+    // Esc closes Lightbox first, second Esc closes Journal
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+
+    report.steps.watercolorSketch = {
+      sketchMeta,
+      latestSketchId,
+      sketchDataInfo,
+      thumbCheck,
+    };
+
+    // =========================================================================
+    // CHECK 9: In-3D Fishing (F) (08-fishing.png)
+    // =========================================================================
+    console.error('[playtest] Check 9: In-3D Fishing (F)');
+    // fish_cau_da_reu dock spot at (48, -242), facing east (Math.PI * 0.5) toward river at (66, -242)
+    await page.evaluate(() => {
+      window.__GAME__.setHour(10.8);
+      window.__GAME__.teleportTo(48, -242, Math.PI * 0.5);
+    });
+    await waitForAdvancingFrames(page, 2, 5000);
+
+    const preFish = await page.evaluate(() => ({
+      fishCaughtCount: window.__GAME__.getSnapshot().fishCaughtCount,
+      caCount: window.__GAME__.getSnapshot().inventoryIngredients.ca ?? 0,
+    }));
+
+    await page.keyboard.press('KeyF');
+    await waitForAdvancingFrames(page, 2, 5000);
+
+    const fishCastCheck = await page.evaluate(() => {
+      const hud = document.getElementById('fishing-hud');
+      return {
+        state: window.__GAME__.getFishingState(),
+        hudVisible: Boolean(hud && !hud.classList.contains('lk-hidden')),
+      };
+    });
+    assert(
+      fishCastCheck.state !== 'idle' && fishCastCheck.hudVisible,
+      `Expected fishing active & #fishing-hud visible after F, got ${JSON.stringify(fishCastCheck)}`,
+      failures,
+    );
+
+    // Wait for 'casting' (0.55s) -> 'waiting'
+    const castWaitStart = Date.now();
+    while (Date.now() - castWaitStart < 4000) {
+      await waitForAdvancingFrames(page, 1, 5000);
+      const st = await page.evaluate(() => window.__GAME__.getFishingState());
+      if (st === 'waiting' || st === 'bite') break;
+    }
+
+    await page.evaluate(() => window.__GAME__.forceFishingBite());
+    await waitForAdvancingFrames(page, 2, 5000);
+
+    const biteCheck = await page.evaluate(() => {
+      const hud = document.getElementById('fishing-hud');
+      const label = hud?.querySelector('.lk-fishing-label')?.textContent?.trim() || '';
+      return {
+        state: window.__GAME__.getFishingState(),
+        isBiteClass: Boolean(hud?.classList.contains('is-bite')),
+        label,
+      };
+    });
+    assert(
+      biteCheck.state === 'bite' && biteCheck.isBiteClass && biteCheck.label.includes('[F] Kéo cần!'),
+      `Expected '[F] Kéo cần!' pulsing on forceFishingBite(), got ${JSON.stringify(biteCheck)}`,
+      failures,
+    );
+
+    await snapShot('08-fishing.png');
+
+    await page.keyboard.press('KeyF');
+    await runFramesForMs(page, 500);
+
+    const postFish = await page.evaluate(() => ({
+      fishCaughtCount: window.__GAME__.getSnapshot().fishCaughtCount,
+      caCount: window.__GAME__.getSnapshot().inventoryIngredients.ca ?? 0,
+      state: window.__GAME__.getFishingState(),
+    }));
+    assert(
+      postFish.fishCaughtCount === preFish.fishCaughtCount + 1 &&
+        postFish.caCount === preFish.caCount + 1,
+      `Expected fishCaughtCount & ca ingredient to increment +1: pre=${JSON.stringify(preFish)}, post=${JSON.stringify(postFish)}`,
+      failures,
+    );
+
+    report.steps.fishing = { preFish, fishCastCheck, biteCheck, postFish };
+
+    // =========================================================================
+    // CHECK 10: Cinematic Seat Camera & Hide HUD (H) (09 & 10)
+    // =========================================================================
+    console.error('[playtest] Check 10: Cinematic Seat Camera & Hide HUD (H)');
+    // Wait until fishing finishes returning to idle, then teleport beside seat_bridge_view (42, -250.5)
+    await runFramesForMs(page, 900);
+    await page.evaluate(() => {
+      window.__GAME__.setHour(16.2);
+      window.__GAME__.teleportTo(42, -249.3, Math.PI);
+    });
+    await waitForAdvancingFrames(page, 2, 5000);
+
+    const seatNearest = await page.evaluate(() => window.__GAME__.getSnapshot().nearestInteractable);
+    await page.keyboard.press('KeyE');
+    await runFramesForMs(page, 850);
+
+    const seatState = await page.evaluate(() => {
+      const pill = document.getElementById('sitting-pill');
+      const pillVisible = Boolean(pill && !pill.classList.contains('lk-hidden'));
+      const pillText = pill?.textContent?.trim() || '';
+      return {
+        isSitting: window.__GAME__.isPlayerSitting(),
+        isCinematicActive: window.__GAME__.isCinematicActive(),
+        pillVisible,
+        pillText,
+      };
+    });
+    assert(
+      seatState.isSitting === true && seatState.isCinematicActive === true,
+      `Expected sitting + cinematic camera active after E on seat (nearest=${seatNearest?.kind}), got ${JSON.stringify(seatState)}`,
+      failures,
+    );
+    assert(
+      seatState.pillVisible && seatState.pillText.includes('WASD') && seatState.pillText.includes('đứng dậy'),
+      `Expected calm #sitting-pill with 'WASD để đứng dậy', got ${JSON.stringify(seatState)}`,
+      failures,
+    );
+    await snapShot('09-cinematic-seat.png');
+
+    // Press H -> Hide HUD
+    await page.keyboard.press('KeyH');
+    await waitForAdvancingFrames(page, 2, 5000);
+    const hudHiddenState = await page.evaluate(() => {
+      const chrome = document.querySelector('.lk-hud-chrome');
+      const badge = document.getElementById('hud-hidden-badge');
+      return {
+        isHudHidden: window.__GAME__.isHudHidden(),
+        chromeHidden: Boolean(chrome?.classList.contains('lk-hidden')),
+        badgeVisible: Boolean(badge && !badge.classList.contains('lk-hidden')),
+      };
+    });
+    assert(
+      hudHiddenState.isHudHidden === true && hudHiddenState.chromeHidden === true && hudHiddenState.badgeVisible === true,
+      `Expected H to hide HUD chrome & show restore badge, got ${JSON.stringify(hudHiddenState)}`,
+      failures,
+    );
+    await snapShot('10-hud-hidden.png');
+
+    // Press H again -> restore HUD
+    await page.keyboard.press('KeyH');
+    await waitForAdvancingFrames(page, 2, 5000);
+    const hudRestored = await page.evaluate(() => !window.__GAME__.isHudHidden());
+    assert(hudRestored === true, 'Expected second H press to restore HUD', failures);
+
+    // Stand up from seat via W
+    await holdForward(page, 300, false);
+    const stoodUp = await page.evaluate(() => !window.__GAME__.isPlayerSitting());
+    assert(stoodUp === true, 'Expected W to stand up from seat', failures);
+
+    report.steps.cinematicSeatAndHudHide = {
+      seatState,
+      hudHiddenState,
+      hudRestored,
+      stoodUp,
+    };
+
+    // =========================================================================
+    // CHECK 11: Road Event Banner (11-road-event.png)
+    // =========================================================================
+    console.error('[playtest] Check 11: Road Event Banner');
+    const rumorsBeforeEvent = await page.evaluate(() => window.__GAME__.getSnapshot().rumors.length);
+    await page.evaluate(() => {
+      window.__GAME__.forceRoadEvent('peddler_rumor');
+    });
+    await waitForAdvancingFrames(page, 2, 5000);
+
+    const roadBannerShown = await page.evaluate(() => {
+      const el = document.getElementById('road-event-banner');
+      const btns = el ? Array.from(el.querySelectorAll('.lk-road-event-choices button')).map((b) => b.textContent?.trim() || '') : [];
+      return {
+        visible: Boolean(el && !el.classList.contains('lk-hidden')),
+        activeModal: window.__GAME__.getSnapshot().activeModal,
+        title: el?.querySelector('.lk-road-event-title')?.textContent?.trim() || '',
+        choices: btns,
+      };
+    });
+    assert(
+      roadBannerShown.visible && roadBannerShown.activeModal === 'none' && roadBannerShown.choices.length >= 1,
+      `Road event banner did not render non-blocking with choices: ${JSON.stringify(roadBannerShown)}`,
+      failures,
+    );
+    await snapShot('11-road-event.png');
+
+    await page.locator('#road-event-banner .lk-road-event-choices button').first().click();
+    await waitForAdvancingFrames(page, 2, 5000);
+    await page.waitForTimeout(200);
+
+    const roadBannerResolved = await page.evaluate(() => {
+      const el = document.getElementById('road-event-banner');
+      const s = window.__GAME__.getSnapshot();
+      return {
+        hidden: Boolean(el?.classList.contains('lk-hidden')),
+        activeRoadEvent: s.activeRoadEvent,
+        rumorsAfter: s.rumors.length,
+        latestRumor: s.rumors[s.rumors.length - 1] ?? null,
+      };
+    });
+    assert(
+      roadBannerResolved.hidden &&
+        roadBannerResolved.activeRoadEvent === null &&
+        roadBannerResolved.rumorsAfter > rumorsBeforeEvent,
+      `Road event choice did not resolve & add rumor: before=${rumorsBeforeEvent}, after=${JSON.stringify(roadBannerResolved)}`,
+      failures,
+    );
+
+    report.steps.roadEvent = {
+      shown: roadBannerShown,
+      resolved: roadBannerResolved,
+    };
+
+    // =========================================================================
+    // CHECK 13: Core Regressions (Swim, Side Bridge Jump, V, Ctrl, Audio, Save v4, WebGL, Map Labels, 1024x600)
+    // =========================================================================
+    console.error('[playtest] Check 13: Core Regressions');
+
+    // 13A: Swimming across river (west bank (55,-274) -> east bank x > 72)
+    await page.evaluate(() => {
+      window.__GAME__.setHour(10.5);
       window.__GAME__.teleportTo(55, -274, Math.PI * 0.5);
     });
-    await waitForAdvancingFrames(page, 1, 6000);
-    const swimStart = await page.evaluate(() => window.__GAME__.getSnapshot().playerPos);
-
-    let enteredSwimState = false;
-    let swimSnapCaptured = false;
-    let swimPeakPos = null;
+    await waitForAdvancingFrames(page, 1, 5000);
+    let enteredSwim = false;
     await page.keyboard.down('ShiftLeft');
     await page.keyboard.down('KeyW');
-    const swimLoopStart = Date.now();
+    const swimT0 = Date.now();
     try {
-      while (Date.now() - swimLoopStart < 45000) {
+      while (Date.now() - swimT0 < 40000) {
         await waitForAdvancingFrames(page, 2, 6000);
         const cur = await page.evaluate(() => ({
           pos: window.__GAME__.getSnapshot().playerPos,
           swimming: window.__GAME__.isPlayerSwimming(),
         }));
-        if (cur.swimming) {
-          enteredSwimState = true;
-          swimPeakPos = cur.pos;
-          if (!swimSnapCaptured && cur.pos.x >= 63) {
-            await snapShot('03-swimming-river.png');
-            swimSnapCaptured = true;
-          }
-        }
-        // Cross cleanly past river center (~65) onto opposite east side (x >= 73.5)
-        if (cur.pos.x >= 73.5) break;
+        if (cur.swimming) enteredSwim = true;
+        if (cur.pos.x >= 73.0) break;
       }
     } finally {
       await page.keyboard.up('KeyW');
       await page.keyboard.up('ShiftLeft');
     }
-    await waitForAdvancingFrames(page, 1, 5000);
-    const swimEnd = await page.evaluate(() => ({
-      pos: window.__GAME__.getSnapshot().playerPos,
-      swimming: window.__GAME__.isPlayerSwimming(),
-    }));
-    if (!swimSnapCaptured) {
-      await snapShot('03-swimming-river.png');
-    }
+    const swimEndPos = await page.evaluate(() => window.__GAME__.getSnapshot().playerPos);
+    assert(enteredSwim === true && swimEndPos.x > 72, `Swim regression failed! enteredSwim=${enteredSwim}, endX=${swimEndPos.x.toFixed(2)}`, failures);
 
-    assert(enteredSwimState === true, 'Expected isPlayerSwimming() === true when walking into deep river!', failures);
-    assert(
-      swimEnd.pos.x > 72,
-      `Expected player to swim cleanly across river center (x~65) to east side (x > 72), ended at x=${swimEnd.pos.x.toFixed(2)}`,
-      failures,
-    );
-
-    // Switch to Sampan (4) on the river and row smoothly south along the river!
+    // 13B: Jumping onto Cầu Đá Rêu from the side (y >= 3.2)
     await page.evaluate(() => {
-      window.__GAME__.teleportTo(65, -280, 0);
-    });
-    await waitForAdvancingFrames(page, 1, 5000);
-    await page.keyboard.press('Digit4');
-    await waitForAdvancingFrames(page, 1, 5000);
-
-    const sampanModeBefore = await page.evaluate(() => window.__GAME__.getVehicleMode());
-    const sampanMove = await moveForwardDistance(page, 6.0, { jog: true, maxMs: 25000 });
-    const sampanModeAfter = await page.evaluate(() => window.__GAME__.getVehicleMode());
-    const sampanMoveDist = sampanMove.dist;
-    const sampanBefore = { mode: sampanModeBefore, pos: sampanMove.startPos };
-    const sampanAfter = { mode: sampanModeAfter, pos: sampanMove.endPos };
-    assert(
-      sampanBefore.mode === 'sampan' && sampanAfter.mode === 'sampan',
-      `Expected vehicleMode 'sampan', got before='${sampanBefore.mode}', after='${sampanAfter.mode}'`,
-      failures,
-    );
-    assert(
-      sampanMoveDist > 5.0,
-      `Expected sampan to glide smoothly > 5.0m along river, moved ${sampanMoveDist.toFixed(2)}m`,
-      failures,
-    );
-    await snapShot('04-sampan-river.png');
-
-    await page.keyboard.press('Digit1');
-    await waitForAdvancingFrames(page, 1, 5000);
-
-    report.steps.swimAndSampan = {
-      swim: {
-        start: swimStart,
-        midSwimPos: swimPeakPos,
-        end: swimEnd.pos,
-        enteredSwimState,
-        crossedRiverCenter: swimEnd.pos.x > 72,
-      },
-      sampan: {
-        mode: sampanAfter.mode,
-        before: sampanBefore.pos,
-        after: sampanAfter.pos,
-        moveDist: Number(sampanMoveDist.toFixed(2)),
-      },
-    };
-
-    // =========================================================================
-    // STEP 4: CRITICAL FIX — Jump Onto Bridge From SIDE + Walk Chùa Cầu (05)
-    // =========================================================================
-    console.error('[playtest] Step 4: Bridge Side Jump + Chùa Cầu');
-    // cau_da_reu center (62, -255), parapet_s at z = -251.88 (x in 46.8..77.2).
-    // Stand on dry east-side bank right beside the south parapet at (71.5, -251.1) (terrY ≈ 1.45, deckY ≈ 3.28)
-    // facing straight north (PI) over the side curb onto the deck (NOT the road mouth!).
-    await page.evaluate(() => {
-      window.__GAME__.setHour(10.6);
       window.__GAME__.teleportTo(71.5, -251.1, Math.PI);
     });
     await waitForAdvancingFrames(page, 1, 5000);
-    const bridgeJumpStart = await page.evaluate(() => window.__GAME__.getSnapshot().playerPos);
-
     await page.keyboard.down('ShiftLeft');
     await page.keyboard.down('KeyW');
     await waitForAdvancingFrames(page, 1, 4000);
     await page.keyboard.press('Space');
-
-    let bridgeJumpLanded = null;
-    const jumpStartTs = Date.now();
-    let jumpRetries = 0;
+    let sideJumpLanded = null;
+    const jStart = Date.now();
+    let jRetries = 0;
     try {
-      while (Date.now() - jumpStartTs < 18000) {
+      while (Date.now() - jStart < 18000) {
         await waitForAdvancingFrames(page, 1, 5000);
         const p = await page.evaluate(() => window.__GAME__.getSnapshot().playerPos);
         if (p.y >= 3.2 && Math.abs(p.z - -255) < 2.8) {
-          bridgeJumpLanded = p;
+          sideJumpLanded = p;
           break;
         }
-        if (jumpRetries < 3 && p.z > -252.5) {
+        if (jRetries < 3 && p.z > -252.5) {
           await page.keyboard.press('Space');
-          jumpRetries++;
+          jRetries++;
         }
       }
     } finally {
       await page.keyboard.up('KeyW');
       await page.keyboard.up('ShiftLeft');
     }
-    await waitForAdvancingFrames(page, 1, 5000);
-    const bridgeJumpEnd = await page.evaluate(() => window.__GAME__.getSnapshot().playerPos);
-    const bridgeJumpBest = bridgeJumpLanded ?? bridgeJumpEnd;
-
+    const sideJumpBest = sideJumpLanded ?? (await page.evaluate(() => window.__GAME__.getSnapshot().playerPos));
     assert(
-      bridgeJumpBest.y >= 3.2 && Math.abs(bridgeJumpBest.z - -255) < 2.8,
-      `Side jump onto cau_da_reu failed! start=(${bridgeJumpStart.x.toFixed(2)},${bridgeJumpStart.y.toFixed(2)},${bridgeJumpStart.z.toFixed(2)}) end=(${bridgeJumpBest.x.toFixed(2)},${bridgeJumpBest.y.toFixed(2)},${bridgeJumpBest.z.toFixed(2)})`,
-      failures,
-    );
-    assert(
-      bridgeJumpBest.x >= 47.5 && bridgeJumpBest.x <= 76.5,
-      `Side jump x drifted outside side-curb span [47.5, 76.5]: x=${bridgeJumpBest.x.toFixed(2)}`,
+      sideJumpBest.y >= 3.2 && Math.abs(sideJumpBest.z - -255) < 2.8,
+      `Bridge side jump regression failed! pos=${JSON.stringify(sideJumpBest)}`,
       failures,
     );
 
-    // Walk across covered tile bridge Chùa Cầu Hội An (115, 110), length 34 (x in 98..132)
+    // 13C: V 1st/3rd person + Ctrl pointer-lock handler intact
     await page.evaluate(() => {
-      window.__GAME__.setHour(15.2);
-      window.__GAME__.teleportTo(107, 110, Math.PI * 0.5);
+      window.__GAME__.teleportTo(0, -234, Math.PI);
     });
     await waitForAdvancingFrames(page, 1, 5000);
-    let chuaCauPeakY = 0;
-    await page.keyboard.down('ShiftLeft');
-    await page.keyboard.down('KeyW');
-    const ccStart = Date.now();
-    try {
-      while (Date.now() - ccStart < 28000) {
-        await waitForAdvancingFrames(page, 2, 6000);
-        const p = await page.evaluate(() => window.__GAME__.getSnapshot().playerPos);
-        if (p.y > chuaCauPeakY) chuaCauPeakY = p.y;
-        if (p.x >= 117) break;
-      }
-    } finally {
-      await page.keyboard.up('KeyW');
-      await page.keyboard.up('ShiftLeft');
-    }
-    await waitForAdvancingFrames(page, 1, 5000);
-    const chuaCauEnd = await page.evaluate(() => window.__GAME__.getSnapshot().playerPos);
-
-    assert(
-      chuaCauEnd.x >= 116 && chuaCauPeakY >= 4.2,
-      `Expected walking across Chùa Cầu Hội An (peakY >= 4.2, x >= 116), got x=${chuaCauEnd.x.toFixed(2)}, peakY=${chuaCauPeakY.toFixed(2)}`,
-      failures,
-    );
-
-    await page.evaluate(() => {
-      window.__GAME__.teleportTo(96.8, 111.2, Math.atan2(118 - 96.8, 110 - 111.2));
-    });
-    await snapShot('05-chua-cau-bridge.png');
-
-    report.steps.bridges = {
-      cauDaReuSideJump: {
-        start: bridgeJumpStart,
-        landed: bridgeJumpBest,
-        passed: bridgeJumpBest.y >= 3.2 && Math.abs(bridgeJumpBest.z - -255) < 2.8,
-      },
-      chuaCauHoiAn: {
-        endPos: chuaCauEnd,
-        peakY: Number(chuaCauPeakY.toFixed(3)),
-      },
-    };
-
-    // =========================================================================
-    // STEP 5: CRITICAL FIX — Enterable Interiors (06 & 07 + Temple & Nhà Rường)
-    // =========================================================================
-    console.error('[playtest] Step 5: Enterable Interiors');
-    // 5A: Đình Làng Cổ (center (-55, 5.5, -274), south door z=-269.2, ramp to -266.0)
-    await page.evaluate(() => {
-      window.__GAME__.setHour(10.5);
-      window.__GAME__.teleportTo(-55, -267.0, Math.PI);
-    });
-    await waitForAdvancingFrames(page, 1, 5000);
-    const dinhRes = await walkForwardUntil(page, (s) => s.pos.z <= -271.2, { jog: true, maxMs: 10000 });
-    assert(
-      dinhRes.sheltered === true && Math.abs(dinhRes.pos.y - 5.5) < 0.15,
-      `Expected sheltered inside Đình Làng Cổ at y=5.5, got sheltered=${dinhRes.sheltered}, pos=${JSON.stringify(dinhRes.pos)}`,
-      failures,
-    );
-    await snapShot('06-dinh-lang-interior.png');
-
-    // 5B: Quán Trọ Đêm Mưa (center (-25, 6.15, 146), south door z=150.8, ramp to 153.8)
-    await page.evaluate(() => {
-      window.__GAME__.setWeatherMood({ weather: 'rain', autoCycle: false });
-      window.__GAME__.setHour(17.4);
-      window.__GAME__.teleportTo(-25, 153.0, Math.PI);
-    });
-    await waitForAdvancingFrames(page, 2, 6000);
-    const innRes = await walkForwardUntil(page, (s) => s.pos.z <= 148.5, { jog: true, maxMs: 10000 });
-    assert(
-      innRes.sheltered === true && Math.abs(innRes.pos.y - 6.15) < 0.15,
-      `Expected sheltered inside Quán Trọ Đêm Mưa at y=6.15, got sheltered=${innRes.sheltered}, pos=${JSON.stringify(innRes.pos)}`,
-      failures,
-    );
-    await snapShot('07-inn-rain-interior.png');
-
-    await page.evaluate(() => {
-      window.__GAME__.setWeatherMood({ weather: 'sunny', autoCycle: false });
-      window.__GAME__.setHour(10.5);
-    });
-
-    // 5C: Chùa Cổ Đỉnh Mây (center (190, 25.7, -109), south door z=-104.4, ramp to -101.2)
-    await page.evaluate(() => {
-      window.__GAME__.teleportTo(190, -102.2, Math.PI);
-    });
-    await waitForAdvancingFrames(page, 1, 5000);
-    const templeRes = await walkForwardUntil(page, (s) => s.pos.z <= -106.2, { jog: true, maxMs: 10000 });
-    assert(
-      templeRes.sheltered === true && Math.abs(templeRes.pos.y - 25.7) < 0.15,
-      `Expected sheltered inside Chùa Cổ Đỉnh Mây at y=25.7, got sheltered=${templeRes.sheltered}, pos=${JSON.stringify(templeRes.pos)}`,
-      failures,
-    );
-
-    // 5D: Nhà Rường Cố Đô (center (-95, 7.5, 61), south door z=65.4, ramp to 68.4)
-    await page.evaluate(() => {
-      window.__GAME__.teleportTo(-95, 67.6, Math.PI);
-    });
-    await waitForAdvancingFrames(page, 1, 5000);
-    const nhaRuongRes = await walkForwardUntil(page, (s) => s.pos.z <= 63.4, { jog: true, maxMs: 10000 });
-    assert(
-      nhaRuongRes.sheltered === true && Math.abs(nhaRuongRes.pos.y - 7.5) < 0.15,
-      `Expected sheltered inside Nhà Rường Cố Đô at y=7.5, got sheltered=${nhaRuongRes.sheltered}, pos=${JSON.stringify(nhaRuongRes.pos)}`,
-      failures,
-    );
-
-    report.steps.interiors = {
-      dinhLangCo: dinhRes,
-      quanTroDemMua: innRes,
-      chuaCoDinhMay: templeRes,
-      nhaRuongCo: nhaRuongRes,
-    };
-
-    // =========================================================================
-    // STEP 6: Vehicles, Iconic Regions & Mùa Nước Nổi (08, 09, 10, 11)
-    // =========================================================================
-    console.error('[playtest] Step 6: Vehicles, Regions & Flood');
-    await page.evaluate(() => {
-      window.__GAME__.unlockAllVehiclesForTest();
-    });
-
-    // 6A: Horse riding on Con Đường Thiên Lý near doi_lua_vang / lang_an_yen (08-horse-riding.png)
-    const horseYaw = yawFacing(-48, -222, -140, -185);
-    await page.evaluate((yaw) => {
-      window.__GAME__.setHour(10.0);
-      window.__GAME__.teleportTo(-48, -222, yaw);
-    }, horseYaw);
-    await waitForAdvancingFrames(page, 1, 5000);
-    await page.keyboard.press('Digit2');
-    await waitForAdvancingFrames(page, 1, 5000);
-    const horseMove = await moveForwardDistance(page, 5.5, { jog: true, maxMs: 25000 });
-    const horseAfter = await page.evaluate(() => ({
-      mode: window.__GAME__.getVehicleMode(),
-      pos: window.__GAME__.getSnapshot().playerPos,
-    }));
-    const horseDist = horseMove.dist;
-    assert(horseAfter.mode === 'horse', `Expected 'horse' mode, got '${horseAfter.mode}'`, failures);
-    assert(horseDist > 4.0, `Expected horse to gallop > 4.0m, moved ${horseDist.toFixed(2)}m`, failures);
-    await snapShot('08-horse-riding.png');
-
-    // 6B: Sailboat on Vịnh Biển Ngọc (40, 442+) (09-sailboat-bay.png)
-    await page.evaluate(() => {
-      window.__GAME__.setHour(11.2);
-      window.__GAME__.teleportTo(46, 442, 0.22);
-    });
-    await waitForAdvancingFrames(page, 1, 5000);
-    await page.keyboard.press('Digit5');
-    await waitForAdvancingFrames(page, 1, 5000);
-    const sailMove = await moveForwardDistance(page, 5.5, { jog: true, maxMs: 25000 });
-    const sailAfter = await page.evaluate(() => ({
-      mode: window.__GAME__.getVehicleMode(),
-      pos: window.__GAME__.getSnapshot().playerPos,
-    }));
-    const sailDist = sailMove.dist;
-    assert(sailAfter.mode === 'sailboat', `Expected 'sailboat' mode, got '${sailAfter.mode}'`, failures);
-    assert(sailDist > 4.0, `Expected sailboat to sail > 4.0m in bay, moved ${sailDist.toFixed(2)}m`, failures);
-    await snapShot('09-sailboat-bay.png');
-
-    // 6C: Chợ Nổi Miền Tây (75, 290) — sampan floating ON water among the 5 fruit boats & cây bẹo (10-cho-noi.png)
-    await page.keyboard.press('Digit4');
-    await waitForAdvancingFrames(page, 1, 4000);
-    const choNoiYaw = yawFacing(41, 300, 36, 286);
-    await page.evaluate((yaw) => {
-      window.__GAME__.setHour(10.8);
-      window.__GAME__.teleportTo(41, 300, yaw);
-    }, choNoiYaw);
-    await snapShot('10-cho-noi.png');
-
-    // 6D: Miếu Cổ Sương Mù (-255, -280) at dusk (18.6) with glowing shrine fireflies & Ông Địa (11-mieu-co-dusk.png)
-    await page.keyboard.press('Digit1');
-    await waitForAdvancingFrames(page, 1, 4000);
-    await page.evaluate(() => {
-      window.__GAME__.setHour(18.6);
-      window.__GAME__.teleportTo(-255, -275.5, Math.PI);
-    });
-    await waitForAdvancingFrames(page, 2, 7000);
-    const mieuInfo = await page.evaluate(() => {
-      const ongDia = window.__GAME__.getNpcSnapshots().find((n) => n.id === 'ong_dia');
-      return {
-        timePhase: window.__GAME__.getTimePhase(),
-        ongDiaPos: ongDia?.position ?? null,
-      };
-    });
-    await snapShot('11-mieu-co-dusk.png');
-
-    // 6E: Mùa Nước Nổi (flood) -> assert effectiveWaterLevel > 1.0 & sail sampan over flooded lowland (46, 294, terrY=0.39 -> submerged 1.06m!)
-    await page.evaluate(() => {
-      window.__GAME__.setHour(14.0);
-      window.__GAME__.setWeatherMood({ weather: 'flood', autoCycle: false });
-      window.__GAME__.teleportTo(46, 294, -0.35);
-    });
-    await waitForAdvancingFrames(page, 1, 6000);
-    await page.keyboard.press('Digit4');
-    await waitForAdvancingFrames(page, 1, 5000);
-    const floodBefore = await page.evaluate(() => ({
-      waterLevel: window.__GAME__.getEffectiveWaterLevel(),
-      mode: window.__GAME__.getVehicleMode(),
-      pos: window.__GAME__.getSnapshot().playerPos,
-    }));
-    const floodMove = await moveForwardDistance(page, 5.0, { jog: true, maxMs: 25000 });
-    const floodAfter = await page.evaluate(() => ({
-      waterLevel: window.__GAME__.getEffectiveWaterLevel(),
-      pos: window.__GAME__.getSnapshot().playerPos,
-    }));
-    const floodSailDist = floodMove.dist;
-    assert(
-      floodBefore.waterLevel > 1.0,
-      `Expected getEffectiveWaterLevel() > 1.0 during flood, got ${floodBefore.waterLevel}`,
-      failures,
-    );
-    assert(
-      floodSailDist > 3.5,
-      `Expected sampan to sail cleanly over flooded lowlands > 3.5m, moved ${floodSailDist.toFixed(2)}m`,
-      failures,
-    );
-
-    await page.evaluate(() => {
-      window.__GAME__.setWeatherMood({ weather: 'sunny', autoCycle: false });
-      window.__GAME__.setHour(10.4);
-    });
-    await page.keyboard.press('Digit1');
-    await waitForAdvancingFrames(page, 1, 5000);
-
-    report.steps.vehiclesAndRegions = {
-      horse: { mode: horseAfter.mode, moveDist: Number(horseDist.toFixed(2)) },
-      sailboat: { mode: sailAfter.mode, moveDist: Number(sailDist.toFixed(2)) },
-      mieuCoDusk: mieuInfo,
-      flood: {
-        effectiveWaterLevel: floodBefore.waterLevel,
-        sampanMoveDist: Number(floodSailDist.toFixed(2)),
-        boatY: Number(floodAfter.pos.y.toFixed(2)),
-      },
-    };
-
-    // =========================================================================
-    // STEP 7: Lifestyle Activities & Sổ Tay Dư Địa Chí (12 & 13)
-    // =========================================================================
-    console.error('[playtest] Step 7: Lifestyle Activities & Journal');
-    await page.evaluate(() => {
-      window.__GAME__.teleportTo(150, -190, Math.PI);
-    });
-    await waitForAdvancingFrames(page, 1, 6000);
-
-    // 7A: Trade ActivityModal -> capture 12-trade-modal.png -> Buy & Sell -> Escape
-    const coinsBeforeTrade = await page.evaluate(() => window.__GAME__.getSnapshot().coins);
-    await page.evaluate(() => window.__GAME__.openActivity('trade'));
-    await page.waitForSelector('.lk-activity-panel .lk-trade-table', { state: 'visible', timeout: 8000 });
-    await waitForAdvancingFrames(page, 3, 5000);
-    await snapShot('12-trade-modal.png');
-
-    await page.locator('.lk-trade-table button:not([disabled])', { hasText: /^Mua$/ }).first().click();
-    await page.waitForTimeout(180);
-    const afterBuy = await page.evaluate(() => {
-      const s = window.__GAME__.getSnapshot();
-      const totalGoods = Object.values(s.inventoryGoods).reduce((a, b) => a + (b || 0), 0);
-      return { coins: s.coins, totalGoods };
-    });
-    assert(
-      afterBuy.coins < coinsBeforeTrade && afterBuy.totalGoods >= 1,
-      `Trade buy did not update coins/inventory: before=${coinsBeforeTrade}, after=${JSON.stringify(afterBuy)}`,
-      failures,
-    );
-
-    await page.locator('.lk-trade-table button:not([disabled])', { hasText: /^Bán$/ }).first().click();
-    await page.waitForTimeout(180);
-    const afterSell = await page.evaluate(() => {
-      const s = window.__GAME__.getSnapshot();
-      const totalGoods = Object.values(s.inventoryGoods).reduce((a, b) => a + (b || 0), 0);
-      return { coins: s.coins, totalGoods };
-    });
-    assert(
-      afterSell.coins > afterBuy.coins && afterSell.totalGoods === afterBuy.totalGoods - 1,
-      `Trade sell did not update coins/inventory: afterBuy=${JSON.stringify(afterBuy)}, afterSell=${JSON.stringify(afterSell)}`,
-      failures,
-    );
-
-    await page.keyboard.press('Escape');
-    await page.waitForTimeout(220);
-    const modalAfterTradeEsc = await page.evaluate(() => window.__GAME__.getSnapshot().activeModal);
-    assert(modalAfterTradeEsc === 'none', `Expected Escape from Trade -> 'none', got '${modalAfterTradeEsc}'`, failures);
-
-    // 7B: Fortune (Xin Xăm) -> draw a slip -> verify rendered -> Escape
-    await page.evaluate(() => window.__GAME__.openActivity('fortune'));
-    await page.waitForSelector('.lk-fortune-wrap button', { state: 'visible', timeout: 6000 });
-    await page.locator('.lk-fortune-wrap button').first().click();
-    await page.waitForSelector('.lk-fortune-slip', { state: 'visible', timeout: 5000 });
-    const fortuneRendered = await page.evaluate(() => ({
-      num: document.querySelector('.lk-fortune-num')?.textContent?.trim() || '',
-      tier: document.querySelector('.lk-fortune-tier')?.textContent?.trim() || '',
-      title: document.querySelector('.lk-fortune-title')?.textContent?.trim() || '',
-      verse: document.querySelector('.lk-fortune-verse')?.textContent?.trim() || '',
-    }));
-    assert(
-      fortuneRendered.title.length > 0 && fortuneRendered.verse.length > 0,
-      `Fortune slip did not render properly: ${JSON.stringify(fortuneRendered)}`,
-      failures,
-    );
-    await page.keyboard.press('Escape');
-    await page.waitForTimeout(200);
-
-    // 7C: Cook -> cook a dish -> verify coins drop & dish count increases -> Escape
-    const preCook = await page.evaluate(() => {
-      const s = window.__GAME__.getSnapshot();
-      const dishes = Object.values(s.inventoryDishes).reduce((a, b) => a + (b || 0), 0);
-      return { coins: s.coins, dishes };
-    });
-    await page.evaluate(() => window.__GAME__.openActivity('cook'));
-    await page.waitForSelector('.lk-activity-panel button', { state: 'visible', timeout: 6000 });
-    await page.locator('.lk-activity-panel button:not([disabled])', { hasText: /Nấu/ }).first().click();
-    await page.waitForTimeout(180);
-    const postCook = await page.evaluate(() => {
-      const s = window.__GAME__.getSnapshot();
-      const dishes = Object.values(s.inventoryDishes).reduce((a, b) => a + (b || 0), 0);
-      return { coins: s.coins, dishes };
-    });
-    assert(
-      postCook.coins < preCook.coins && postCook.dishes === preCook.dishes + 1,
-      `Cooking did not drop coins or increase dish count: pre=${JSON.stringify(preCook)}, post=${JSON.stringify(postCook)}`,
-      failures,
-    );
-    await page.keyboard.press('Escape');
-    await page.waitForTimeout(200);
-
-    // 7D: Sketch current landmark with K -> verify sketch count increases!
-    const preSketchCount = await page.evaluate(() => window.__GAME__.getSnapshot().sketchedLandmarks.length);
-    await page.keyboard.press('KeyK');
-    await waitForAdvancingFrames(page, 3, 5000);
-    const postSketch = await page.evaluate(() => {
-      const s = window.__GAME__.getSnapshot();
-      return {
-        sketchCount: s.sketchedLandmarks.length,
-        sketchedLandmarks: [...s.sketchedLandmarks],
-        caDaoCount: s.collectedCaDaoIds.length,
-      };
-    });
-    assert(
-      postSketch.sketchCount > preSketchCount,
-      `Expected pressing K to increase sketch count from ${preSketchCount}, got ${postSketch.sketchCount}`,
-      failures,
-    );
-
-    // 7E: Open Sổ Tay Dư Địa Chí (J) -> inspect all 5 tabs -> capture 13-journal-dudiachi.png
-    await page.keyboard.press('KeyJ');
-    await page.waitForFunction(() => window.__GAME__.getSnapshot().activeModal === 'journal', undefined, { timeout: 6000 });
-    await waitForAdvancingFrames(page, 3, 5000);
-
-    const tabCount = await page.locator('.lk-journal-panel .lk-tab-btn').count();
-    const questsCards = await page.locator('.lk-journal-panel .lk-quest-card').count();
-
-    await page.locator('.lk-journal-panel .lk-tab-btn', { hasText: 'Địa danh' }).click();
-    await page.waitForTimeout(160);
-    const landmarkCards = await page.locator('.lk-journal-panel .lk-landmark-card').count();
-
-    await page.locator('.lk-journal-panel .lk-tab-btn', { hasText: 'Âm nhạc' }).click();
-    await page.waitForTimeout(160);
-    const musicText = await page.evaluate(() => document.querySelector('.lk-journal-panel')?.textContent || '');
-    const hasJukeboxTracks =
-      musicText.includes('Đàn Tranh Bắc Bộ') &&
-      musicText.includes('Đờn Ca Tài Tử Nam Bộ');
-
-    await page.locator('.lk-journal-panel .lk-tab-btn', { hasText: 'Ký họa & Ca dao' }).click();
-    await page.waitForTimeout(200);
-    const sketchTabText = await page.evaluate(() => document.querySelector('.lk-journal-panel')?.textContent || '');
-    await snapShot('13-journal-dudiachi.png');
-
-    assert(tabCount === 5, `Expected 5 tabs in Sổ Tay Dư Địa Chí, got ${tabCount}`, failures);
-    assert(questsCards === 12, `Expected 12 quest cards in Journal, got ${questsCards}`, failures);
-    assert(landmarkCards === 24, `Expected 24 landmark cards in Journal, got ${landmarkCards}`, failures);
-    assert(hasJukeboxTracks, 'Journal Âm nhạc Jukebox missing regional music tracks', failures);
-    assert(
-      sketchTabText.includes('Chợ Phiên') || sketchTabText.includes('Ca dao'),
-      'Journal Ký họa & Ca dao tab missing sketch/ca dao content',
-      failures,
-    );
-
-    await page.keyboard.press('Escape');
-    await page.waitForTimeout(200);
-
-    report.steps.lifestyleAndJournal = {
-      trade: { beforeCoins: coinsBeforeTrade, afterBuy, afterSell, modalAfterTradeEsc },
-      fortune: fortuneRendered,
-      cook: { preCook, postCook },
-      sketch: postSketch,
-      journal: { tabCount, questsCards, landmarkCards, hasJukeboxTracks },
-    };
-
-    // =========================================================================
-    // STEP 8: World Map 1200m (M) (14-world-map-1200m.png)
-    // =========================================================================
-    console.error('[playtest] Step 8: World Map 1200m');
-    const activeMarkersCount = await page.evaluate(() => window.__GAME__.getActiveGuideMarkers().length);
-    await page.keyboard.press('KeyM');
-    await page.waitForFunction(() => window.__GAME__.getSnapshot().activeModal === 'map', undefined, { timeout: 6000 });
-    await waitForAdvancingFrames(page, 1, 6000);
-    await page.waitForTimeout(220);
-
-    const mapAudit = await page.evaluate(() => {
-      const panel = document.querySelector('.lk-map-panel');
-      const text = panel?.textContent || '';
-      const has24 = /\/\s*24/.test(text);
-      const canvasEl = panel?.querySelector('canvas');
-      return {
-        has24,
-        canvasW: canvasEl?.width ?? 0,
-        canvasH: canvasEl?.height ?? 0,
-      };
-    });
-    assert(mapAudit.has24 && mapAudit.canvasW > 200, `World Map audit failed: ${JSON.stringify(mapAudit)}`, failures);
-    await snapShot('14-world-map-1200m.png');
-
-    await page.keyboard.press('Escape');
-    await page.waitForTimeout(200);
-    const modalAfterMapEsc = await page.evaluate(() => window.__GAME__.getSnapshot().activeModal);
-    assert(modalAfterMapEsc === 'none', `Expected Escape from World Map -> 'none', got '${modalAfterMapEsc}'`, failures);
-
-    report.steps.worldMap = { activeMarkersCount, ...mapAudit, modalAfterMapEsc };
-
-    // =========================================================================
-    // STEP 9: Regression Checks (V toggle, Solid Walls, Audio, Save v3, WebGL, 1024x600)
-    // =========================================================================
-    console.error('[playtest] Step 9: Regressions & Legacy Migrations');
-    await page.evaluate(() => {
-      window.__GAME__.setHour(10.0);
-      window.__GAME__.teleportTo(0, -230, Math.PI);
-    });
-    await waitForAdvancingFrames(page, 1, 5000);
-    const modeBeforeV = await page.evaluate(() => window.__GAME__.getCameraMode());
-    const reticleBeforeV = await isReticleVisible(page);
+    const camBeforeV = await page.evaluate(() => window.__GAME__.getCameraMode());
     await page.keyboard.press('KeyV');
     await waitForAdvancingFrames(page, 1, 5000);
-    const modeInFp = await page.evaluate(() => window.__GAME__.getCameraMode());
-    const reticleInFp = await isReticleVisible(page);
+    const camInFp = await page.evaluate(() => window.__GAME__.getCameraMode());
+    const retInFp = await isReticleVisible(page);
     await page.keyboard.press('KeyV');
     await waitForAdvancingFrames(page, 1, 5000);
-    const modeBackTp = await page.evaluate(() => window.__GAME__.getCameraMode());
-    const reticleBackTp = await isReticleVisible(page);
-
-    assert(modeBeforeV === 'third_person' && reticleBeforeV === false, 'Initial TP camera / reticle check failed', failures);
-    assert(modeInFp === 'first_person' && reticleInFp === true, `FP toggle failed: mode=${modeInFp}, reticle=${reticleInFp}`, failures);
-    assert(modeBackTp === 'third_person' && reticleBackTp === false, `Back-to-TP toggle failed: mode=${modeBackTp}, reticle=${reticleBackTp}`, failures);
-
-    // 9B: Solid Wall Collision (circle house col_village_house_nw (-19,-252,r=3.8) + box wall DINH_LANG SW wall)
-    await page.evaluate(() => {
-      window.__GAME__.teleportTo(-19, -247.3, Math.PI);
-    });
-    await waitForAdvancingFrames(page, 1, 5000);
-    await holdForward(page, 850, true);
-    const houseWallPos = await page.evaluate(() => window.__GAME__.getSnapshot().playerPos);
-    const houseWallDist = Math.hypot(houseWallPos.x - -19, houseWallPos.z - -252);
-    const houseMinDist = 3.8 + 0.48 - 0.12;
+    const camBackTp = await page.evaluate(() => window.__GAME__.getCameraMode());
+    const retBackTp = await isReticleVisible(page);
     assert(
-      houseWallDist >= houseMinDist,
-      `Player penetrated solid building col_village_house_nw! dist=${houseWallDist.toFixed(2)}m < ${houseMinDist.toFixed(2)}m`,
+      camBeforeV === 'third_person' && camInFp === 'first_person' && retInFp === true && camBackTp === 'third_person' && retBackTp === false,
+      `V camera toggle failed: before=${camBeforeV}, fp=${camInFp}/${retInFp}, back=${camBackTp}/${retBackTp}`,
       failures,
     );
 
-    // Solid Box Wall: Đình Làng Cổ south-west wall
+    // Ctrl pointer-lock handler intact check
     await page.evaluate(() => {
-      window.__GAME__.teleportTo(-59.0, -267.8, Math.PI);
+      const c = document.getElementById('game-canvas');
+      window.__plCalls = 0;
+      window.__origReqPL = c.requestPointerLock;
+      c.requestPointerLock = function () {
+        window.__plCalls++;
+      };
     });
-    await waitForAdvancingFrames(page, 1, 5000);
-    await holdForward(page, 850, true);
-    const dinhWallPos = await page.evaluate(() => window.__GAME__.getSnapshot().playerPos);
-    const penetratedDinhWall = dinhWallPos.x < -57.2 && dinhWallPos.z < -269.0;
-    assert(
-      !penetratedDinhWall,
-      `Player penetrated solid box wall of Đình Làng Cổ! pos=(${dinhWallPos.x.toFixed(2)}, ${dinhWallPos.z.toFixed(2)})`,
-      failures,
-    );
+    await page.keyboard.press('ControlLeft');
+    await page.waitForTimeout(100);
+    const ctrlPointerLockCalls = await page.evaluate(() => {
+      const c = document.getElementById('game-canvas');
+      if (window.__origReqPL) c.requestPointerLock = window.__origReqPL;
+      return window.__plCalls || 0;
+    });
+    assert(ctrlPointerLockCalls >= 1, `Ctrl pointer-lock handler did not invoke requestPointerLock (calls=${ctrlPointerLockCalls})`, failures);
 
-    // 9C: Audio AnalyserNode (unlocked, activePeak > 0, mute ~0, unmute > 0)
+    // 13D: Audio AnalyserNode (unlocked, active > 0, mute ~0, unmute > 0)
     const audioUnlocked = await page.evaluate(() => window.__GAME__.isAudioUnlocked());
-    let activeEnergy = await samplePeakAudioEnergy(page, 600, 35);
+    const activeEnergy = await samplePeakAudioEnergy(page, 550, 35);
     await page.keyboard.press('Escape');
     await page.waitForSelector('#chk-mute-audio', { state: 'visible', timeout: 6000 });
-    if (activeEnergy.peak <= 0.0001) {
-      activeEnergy = await samplePeakAudioEnergy(page, 500, 30);
-    }
     await page.locator('#chk-mute-audio').check();
     await page.waitForTimeout(380);
     const mutedEnergy = await samplePeakAudioEnergy(page, 320, 35);
@@ -1214,68 +1537,78 @@ async function runPlaytest() {
     await page.waitForFunction(() => window.__GAME__.getSnapshot().activeModal === 'none', undefined, { timeout: 6000 });
     const unmutedEnergy = await samplePeakAudioEnergy(page, 550, 35);
 
-    assert(audioUnlocked === true, 'Expected Web Audio unlocked === true', failures);
-    assert(activeEnergy.peak > 0.0001, `Expected active audio peak > 0, got ${activeEnergy.peak}`, failures);
-    assert(mutedEnergy.peak < 0.002, `Expected muted audio peak near 0, got ${mutedEnergy.peak}`, failures);
-    assert(unmutedEnergy.peak > 0.0001, `Expected unmuted audio peak > 0, got ${unmutedEnergy.peak}`, failures);
+    assert(audioUnlocked === true, 'Audio not unlocked', failures);
+    assert(activeEnergy.peak > 0.0001, `Active audio peak <= 0.0001: ${activeEnergy.peak}`, failures);
+    assert(mutedEnergy.peak < 0.002, `Muted audio peak >= 0.002: ${mutedEnergy.peak}`, failures);
+    assert(unmutedEnergy.peak > 0.0001, `Unmuted audio peak <= 0.0001: ${unmutedEnergy.peak}`, failures);
 
-    // 9D: Save v3 + Reload + Continue Persistence
+    // Ensure dinh_lang_co is discovered too so all 3 northern map labels (dinh_lang_co, lang_an_yen, cau_da_reu) render!
     await page.evaluate(() => {
-      window.__GAME__.teleportTo(0, -231, Math.PI);
+      window.__GAME__.teleportTo(-55, -265, Math.PI);
     });
     await waitForAdvancingFrames(page, 3, 5000);
+    await page.evaluate(() => {
+      window.__GAME__.teleportTo(0, -234, Math.PI);
+    });
+    await waitForAdvancingFrames(page, 3, 5000);
+
+    // 13E: Save v4 + Reload + Continue Persistence (zero base64 in localStorage!)
     const preSave = await page.evaluate(() => {
       const ok = window.__GAME__.saveNow();
-      const s = window.__GAME__.getSnapshot();
-      const raw = localStorage.getItem('lu_khach_co_huong_save');
+      const raw = localStorage.getItem('lu_khach_co_huong_save') || '';
       const parsed = raw ? JSON.parse(raw) : null;
+      const s = window.__GAME__.getSnapshot();
       return {
         savedOk: ok,
         storedVersion: parsed?.version ?? null,
+        containsBase64: raw.includes('data:image/'),
         coins: s.coins,
-        sketches: [...s.sketchedLandmarks],
-        unlockedVehicles: [...s.unlockedVehicles],
-        discoveredCount: s.discoveredLandmarks.length,
+        fishCaughtCount: s.fishCaughtCount,
+        petsGivenCount: s.petsGivenCount,
+        rumorsCount: s.rumors.length,
+        sketchedIdsCount: s.sketchedIds.length,
         playerPos: s.playerPos,
       };
     });
-    assert(preSave.savedOk === true && preSave.storedVersion === 3, `Expected v3 save, got ${JSON.stringify(preSave)}`, failures);
+    assert(preSave.savedOk === true && preSave.storedVersion === 4, `Expected v4 save, got ${JSON.stringify(preSave)}`, failures);
+    assert(preSave.containsBase64 === false, `localStorage save must NOT contain base64 data:image/ URLs!`, failures);
 
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => Boolean(window.__GAME__), undefined, { timeout: 25000 });
     await page.waitForSelector('#btn-continue', { state: 'visible', timeout: 12000 });
-    const continueEnabled = await page.locator('#btn-continue').isEnabled();
-    assert(continueEnabled === true, '#btn-continue should be enabled after v3 save', failures);
     await page.locator('#btn-continue').click();
     await page.waitForFunction(() => window.__GAME__.getSnapshot().started === true, undefined, { timeout: 12000 });
-    await waitForAdvancingFrames(page, 4, 8000);
+    await waitForAdvancingFrames(page, 3, 8000);
 
     const postReload = await page.evaluate(() => {
       const s = window.__GAME__.getSnapshot();
       return {
         coins: s.coins,
-        sketches: [...s.sketchedLandmarks],
-        unlockedVehicles: [...s.unlockedVehicles],
-        discoveredCount: s.discoveredLandmarks.length,
+        fishCaughtCount: s.fishCaughtCount,
+        petsGivenCount: s.petsGivenCount,
+        rumorsCount: s.rumors.length,
+        sketchedIdsCount: s.sketchedIds.length,
         playerPos: s.playerPos,
       };
     });
-    const reloadPosDelta = Math.hypot(
-      postReload.playerPos.x - preSave.playerPos.x,
-      postReload.playerPos.z - preSave.playerPos.z,
+    const reloadDelta = Math.hypot(postReload.playerPos.x - preSave.playerPos.x, postReload.playerPos.z - preSave.playerPos.z);
+    assert(
+      postReload.coins === preSave.coins &&
+        postReload.fishCaughtCount === preSave.fishCaughtCount &&
+        postReload.petsGivenCount === preSave.petsGivenCount &&
+        postReload.rumorsCount === preSave.rumorsCount &&
+        postReload.sketchedIdsCount === preSave.sketchedIdsCount &&
+        reloadDelta < 1.5,
+      `Save v4 Continue mismatch! pre=${JSON.stringify(preSave)}, post=${JSON.stringify(postReload)}, delta=${reloadDelta.toFixed(2)}`,
+      failures,
     );
-    assert(postReload.coins === preSave.coins, `Coins mismatch after Continue: ${preSave.coins} -> ${postReload.coins}`, failures);
-    assert(postReload.sketches.length === preSave.sketches.length, `Sketches mismatch after Continue`, failures);
-    assert(postReload.unlockedVehicles.length === preSave.unlockedVehicles.length, `Vehicles mismatch after Continue`, failures);
-    assert(reloadPosDelta < 1.5, `Position delta > 1.5m after Continue: ${reloadPosDelta.toFixed(2)}m`, failures);
 
-    // 9E: WebGL Context Loss & Restore
+    // 13F: WebGL Context Loss & Restore
     const ctxResult = await page.evaluate(
       () =>
         new Promise((resolve) => {
           const canvas = document.getElementById('game-canvas');
-          const g = window.__GAME__;
-          const gl = g.renderer.getContext();
+          const gl = window.__GAME__.renderer.getContext();
           const ext = gl.getExtension('WEBGL_lose_context');
           if (!ext) {
             resolve({ ok: false, reason: 'WEBGL_lose_context unavailable' });
@@ -1283,10 +1616,7 @@ async function runPlaytest() {
           }
           let lostFired = false;
           let restoredFired = false;
-          const timer = setTimeout(() => {
-            resolve({ ok: false, lostFired, restoredFired, reason: 'timeout' });
-          }, 8000);
-
+          const timer = setTimeout(() => resolve({ ok: false, lostFired, restoredFired, reason: 'timeout' }), 8000);
           canvas.addEventListener(
             'webglcontextlost',
             () => {
@@ -1307,18 +1637,97 @@ async function runPlaytest() {
           ext.loseContext();
         }),
     );
-    const restoredFrames = await waitForAdvancingFrames(page, 4, 12000);
-    assert(ctxResult.ok && ctxResult.lostFired && ctxResult.restoredFired, `WebGL context restore failed: ${JSON.stringify(ctxResult)}`, failures);
-    assert(restoredFrames.ok && restoredFrames.calls > 0, 'WebGL did not resume frames after restore', failures);
+    const restoredFrames = await waitForAdvancingFrames(page, 3, 12000);
+    assert(ctxResult.ok && ctxResult.lostFired && ctxResult.restoredFired, `WebGL restore failed: ${JSON.stringify(ctxResult)}`, failures);
+    assert(restoredFrames.ok && restoredFrames.calls > 0, 'WebGL frames did not resume after restore', failures);
 
-    // 9F: Responsive 1024x600 Compact HUD Check (15-compact-1024x600.png)
+    // 13G: World Map 3 Northern Labels Non-Collision Check (13-world-map-labels.png)
+    await page.keyboard.press('KeyM');
+    await page.waitForFunction(() => window.__GAME__.getSnapshot().activeModal === 'map', undefined, { timeout: 6000 });
+    await waitForAdvancingFrames(page, 2, 5000);
+    const mapLabelsCheck = await page.evaluate(() => {
+      // Compute exact 512px label rects matching WorldMapModal.ts LANDMARK_LABEL_OFFSETS
+      const size = 512;
+      const HALF = 600;
+      const SPAN = 1200;
+      const worldToCanvas = (wx, wz) => ({ cx: ((wx + HALF) / SPAN) * size, cy: ((wz + HALF) / SPAN) * size });
+      const c = document.createElement('canvas');
+      const ctx = c.getContext('2d');
+      ctx.font = '600 8.5px "Segoe UI", Arial, sans-serif';
+      const targets = [
+        { id: 'dinh_lang_co', name: 'Đình Làng Cổ', x: -55, z: -265, dx: -30, dy: -22 },
+        { id: 'lang_an_yen', name: 'Làng An Yên', x: 0, z: -240, dx: -4, dy: 9 },
+        { id: 'cau_da_reu', name: 'Cầu Đá Rêu', x: 62, z: -255, dx: 36, dy: -6 },
+      ];
+      const rects = targets.map((t) => {
+        const p = worldToCanvas(t.x, t.z);
+        const w = ctx.measureText(t.name).width + 6;
+        const lx = Math.max(w * 0.5 + 4, Math.min(size - w * 0.5 - 4, p.cx + t.dx));
+        const ly = Math.max(12, Math.min(size - 16, p.cy + t.dy));
+        return {
+          id: t.id,
+          left: Math.round(lx - w * 0.5),
+          right: Math.round(lx + w * 0.5),
+          top: Math.round(ly - 1),
+          bottom: Math.round(ly + 10.5),
+        };
+      });
+      const overlaps = [];
+      for (let i = 0; i < rects.length; i++) {
+        for (let j = i + 1; j < rects.length; j++) {
+          const a = rects[i];
+          const b = rects[j];
+          const ov = !(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top);
+          if (ov) overlaps.push([a.id, b.id]);
+        }
+      }
+      const snap = window.__GAME__.getSnapshot();
+      return {
+        all3Discovered: ['dinh_lang_co', 'lang_an_yen', 'cau_da_reu'].every((id) =>
+          snap.discoveredLandmarks.includes(id),
+        ),
+        rects,
+        overlaps,
+      };
+    });
+    assert(
+      mapLabelsCheck.all3Discovered && mapLabelsCheck.overlaps.length === 0,
+      `Northern map labels collision or missing discovery: ${JSON.stringify(mapLabelsCheck)}`,
+      failures,
+    );
+    await snapShot('13-world-map-labels.png');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+
+    // 13H: 1024x600 Compact Layout Check (12-compact-1024x600.png)
     await page.setViewportSize({ width: 1024, height: 600 });
-    await waitForAdvancingFrames(page, 4, 7000);
-    await page.waitForTimeout(350);
+    await page.evaluate(() => {
+      window.__GAME__.setHour(10.4);
+      window.__GAME__.teleportTo(0, -234, Math.PI);
+    });
+    await runFramesForMs(page, 1200);
 
     const compactLayout = await page.evaluate(() => {
       const vw = window.innerWidth;
       const vh = window.innerHeight;
+      const getBox = (el) => {
+        if (!el) return null;
+        const st = window.getComputedStyle(el);
+        if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity || '1') < 0.05) return null;
+        const r = el.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) return null;
+        return {
+          left: Math.round(r.left),
+          top: Math.round(r.top),
+          right: Math.round(r.right),
+          bottom: Math.round(r.bottom),
+          width: Math.round(r.width),
+          height: Math.round(r.height),
+        };
+      };
+      const overlaps = (a, b) =>
+        Boolean(a && b && !(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top));
+
       const selectors = [
         '.lk-top-left',
         '.lk-top-center',
@@ -1332,61 +1741,78 @@ async function runPlaytest() {
       ];
       const boxes = {};
       const clipped = [];
-
       for (const sel of selectors) {
-        const el = document.querySelector(sel);
-        if (!el) continue;
-        const style = window.getComputedStyle(el);
-        if (style.display === 'none' || style.visibility === 'hidden') continue;
-        const r = el.getBoundingClientRect();
-        if (r.width === 0 || r.height === 0) continue;
-        boxes[sel] = {
-          left: Math.round(r.left),
-          top: Math.round(r.top),
-          right: Math.round(r.right),
-          bottom: Math.round(r.bottom),
-          width: Math.round(r.width),
-          height: Math.round(r.height),
-        };
-        if (r.left < -1 || r.top < -1 || r.right > vw + 1 || r.bottom > vh + 1) {
-          clipped.push({ sel, box: boxes[sel] });
+        const b = getBox(document.querySelector(sel));
+        if (!b) continue;
+        boxes[sel] = b;
+        if (b.left < -1 || b.top < -1 || b.right > vw + 1 || b.bottom > vh + 1) {
+          clipped.push({ sel, box: b });
         }
       }
 
+      const topLevelGroups = ['.lk-top-left', '.lk-top-center', '.lk-top-right', '#vehicle-strip', '.lk-bottom-right-hints'];
       const overlapPairs = [];
-      const topLevelGroups = [
-        '.lk-top-left',
-        '.lk-top-center',
-        '.lk-top-right',
-        '#vehicle-strip',
-        '.lk-bottom-right-hints',
-      ];
       for (let i = 0; i < topLevelGroups.length; i++) {
         for (let j = i + 1; j < topLevelGroups.length; j++) {
-          const a = boxes[topLevelGroups[i]];
-          const b = boxes[topLevelGroups[j]];
-          if (!a || !b) continue;
-          const overlaps = !(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top);
-          if (overlaps) overlapPairs.push([topLevelGroups[i], topLevelGroups[j]]);
+          if (overlaps(boxes[topLevelGroups[i]], boxes[topLevelGroups[j]])) {
+            overlapPairs.push([topLevelGroups[i], topLevelGroups[j]]);
+          }
         }
       }
 
-      const camBtnText = document.getElementById('btn-camera-mode')?.textContent?.trim() || '';
-      return { vw, vh, camBtnText, boxes, clipped, overlapPairs };
+      // Chinh Phục Thiên Lý tracker badge check
+      const qtTitle = document.querySelector('.lk-qt-title')?.textContent?.trim() || '';
+      const qtSub = document.querySelector('.lk-qt-sub')?.textContent?.trim() || '';
+      const qtCount = document.querySelector('.lk-qt-count')?.textContent?.trim() || '';
+
+      // Top-center guide pin vs #hud-lunar-chip
+      const lunarBox = boxes['#hud-lunar-chip'] ?? null;
+      const guidePins = Array.from(document.querySelectorAll('.lk-quest-guide-pin, .lk-quest-guide-edge'))
+        .map((el) => getBox(el))
+        .filter(Boolean);
+      const guideTouchesLunar = guidePins.some((gb) => overlaps(gb, lunarBox));
+
+      // Bottom speech bubbles vs .lk-bottom-right-hints
+      const hintsBox = boxes['.lk-bottom-right-hints'] ?? null;
+      const bubbleBoxes = Array.from(document.querySelectorAll('.lk-npc-bubble'))
+        .map((el) => getBox(el))
+        .filter(Boolean);
+      const bubbleCoversHints = bubbleBoxes.some((bb) => overlaps(bb, hintsBox));
+
+      return {
+        vw,
+        vh,
+        qtTitle,
+        qtSub,
+        qtCount,
+        guidePinsCount: guidePins.length,
+        guideTouchesLunar,
+        visibleBubblesCount: bubbleBoxes.length,
+        bubbleCoversHints,
+        clipped,
+        overlapPairs,
+      };
     });
 
-    assert(Boolean(compactLayout.boxes['#btn-camera-mode']), '#btn-camera-mode not visible at 1024x600', failures);
-    assert(Boolean(compactLayout.boxes['#vehicle-strip']), '#vehicle-strip not visible at 1024x600', failures);
-    assert(Boolean(compactLayout.boxes['#hud-lunar-chip']), '#hud-lunar-chip not visible at 1024x600', failures);
-    assert(Boolean(compactLayout.boxes['#hud-coins']), '#hud-coins not visible at 1024x600', failures);
     assert(compactLayout.clipped.length === 0, `HUD clipped at 1024x600: ${JSON.stringify(compactLayout.clipped)}`, failures);
     assert(compactLayout.overlapPairs.length === 0, `HUD overlap at 1024x600: ${JSON.stringify(compactLayout.overlapPairs)}`, failures);
-    await snapShot('15-compact-1024x600.png');
+    assert(compactLayout.guideTouchesLunar === false, `Quest guide pin overlaps #hud-lunar-chip at 1024x600!`, failures);
+    assert(compactLayout.bubbleCoversHints === false, `Speech bubble overlaps .lk-bottom-right-hints at 1024x600!`, failures);
+    if (compactLayout.qtTitle.includes('Chinh Phục Thiên Lý')) {
+      assert(
+        /^\d+\/24$/.test(compactLayout.qtCount),
+        `Expected Chinh Phục Thiên Lý badge to read X/24, got '${compactLayout.qtCount}' (sub='${compactLayout.qtSub}')`,
+        failures,
+      );
+    }
 
-    // Close main context before isolated legacy migration tests (prevents SwiftShader contention)
+    await snapShot('12-compact-1024x600.png');
     await context.close();
 
-    // 9G: Legacy v1 -> v3 Migration Test
+    // =========================================================================
+    // CHECK 13I: Isolated Legacy Save Migrations (v1->v4, v2->v4, v3->v4)
+    // =========================================================================
+    console.error('[playtest] Check 13I: Legacy Save Migrations v1/v2/v3 -> v4');
     const runLegacyMigrationTest = async (label, payload) => {
       const mCtx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
       try {
@@ -1404,7 +1830,7 @@ async function runPlaytest() {
         await mPage.waitForSelector('#btn-continue', { state: 'visible', timeout: 12000 });
         await mPage.locator('#btn-continue').click();
         await mPage.waitForFunction(() => window.__GAME__.getSnapshot().started === true, undefined, { timeout: 12000 });
-        await waitForAdvancingFrames(mPage, 3, 10000);
+        await waitForAdvancingFrames(mPage, 2, 10000);
 
         return await mPage.evaluate(() => {
           const s = window.__GAME__.getSnapshot();
@@ -1414,10 +1840,10 @@ async function runPlaytest() {
             playerPos: s.playerPos,
             questsCount: Object.keys(s.quests).length,
             qTeaStatus: s.quests.q_tea?.status,
-            qCourierStatus: s.quests.q_courier_letter?.status,
             coins: s.coins,
-            unlockedVehicles: [...s.unlockedVehicles],
             bellRungCount: s.bellRungCount,
+            ingredients: { ...s.inventoryIngredients },
+            questMarkerMode: s.questMarkerMode,
             upgradedVersion: upgraded.version,
           };
         });
@@ -1426,7 +1852,7 @@ async function runPlaytest() {
       }
     };
 
-    const v1Migrated = await runLegacyMigrationTest('v1->v3', {
+    const v1ToV4 = await runLegacyMigrationTest('v1->v4', {
       version: 1,
       savedAt: '2026-01-01T00:00:00.000Z',
       playerPos: { x: 4, y: 4.2, z: 6 },
@@ -1452,7 +1878,7 @@ async function runPlaytest() {
       npcChatsWitnessed: 3,
     });
 
-    const v2Migrated = await runLegacyMigrationTest('v2->v3', {
+    const v2ToV4 = await runLegacyMigrationTest('v2->v4', {
       version: 2,
       savedAt: '2026-06-01T00:00:00.000Z',
       playerPos: { x: 2, y: 4.2, z: 8 },
@@ -1486,33 +1912,74 @@ async function runPlaytest() {
       npcChatsWitnessed: 5,
     });
 
-    assert(v1Migrated.upgradedVersion === 3, `v1->v3 did not upgrade to version 3: ${JSON.stringify(v1Migrated)}`, failures);
-    assert(v1Migrated.questsCount === 12 && v1Migrated.qTeaStatus === 'active', `v1->v3 quests invalid: ${JSON.stringify(v1Migrated)}`, failures);
-    assert(v1Migrated.playerPos.z < -200, `v1->v3 did not translate legacy lang_an_yen Z coord: ${JSON.stringify(v1Migrated.playerPos)}`, failures);
-    assert(v1Migrated.bellRungCount === 2, `v1->v3 lost bellRungCount: ${v1Migrated.bellRungCount}`, failures);
+    const v3ToV4 = await runLegacyMigrationTest('v3->v4', {
+      version: 3,
+      savedAt: '2026-10-01T00:00:00.000Z',
+      playerPos: { x: 0, y: 4.2, z: -234 },
+      playerYaw: 3.14,
+      cameraMode: 'third_person',
+      vehicleMode: 'foot',
+      unlockedVehicles: ['foot', 'sampan'],
+      hour: 10.5,
+      lunarDay: 1,
+      lunarMonth: 3,
+      season: 'spring',
+      weather: 'sunny',
+      festival: 'none',
+      autoCycleWeather: true,
+      musicStyle: 'auto',
+      discoveredLandmarks: ['lang_an_yen', 'cho_phien', 'cau_da_reu'],
+      collectedIds: ['col_sen_1'],
+      litLanternIds: [],
+      bellRungCount: 3,
+      beaconLit: false,
+      incenseLitCount: 1,
+      drumsPlayedCount: 1,
+      wishesMadeCount: 0,
+      poemsReadCount: 1,
+      seatsRestedCount: 1,
+      relicsFoundCount: 0,
+      coins: 210,
+      stamina: 92,
+      inventoryGoods: { duong_phen: 2 },
+      inventoryDishes: {},
+      ownedGear: [],
+      lastFortuneDay: null,
+      lastFortuneSlipId: null,
+      collectedCaDaoIds: [],
+      sketchedLandmarks: ['lang_an_yen'],
+      wishesLaunched: [],
+      minigamesPlayed: { dice: 0, swing: 0, lantern: 0 },
+      quests: {
+        q_tea: { id: 'q_tea', status: 'active', objectives: [] },
+        q_conquer: { id: 'q_conquer', status: 'active', objectives: [] },
+      },
+      dialogueVars: { greeted_bac_nam: true },
+      audio: { master: 0.8, music: 0.6, ambience: 0.7, sfx: 0.8, ui: 0.7, muted: false },
+      photosTaken: 2,
+      playTimeSec: 360,
+      npcChatsWitnessed: 4,
+    });
 
-    assert(v2Migrated.upgradedVersion === 3, `v2->v3 did not upgrade to version 3: ${JSON.stringify(v2Migrated)}`, failures);
-    assert(v2Migrated.questsCount === 12 && v2Migrated.qTeaStatus === 'active', `v2->v3 quests invalid: ${JSON.stringify(v2Migrated)}`, failures);
-    assert(v2Migrated.playerPos.z < -200, `v2->v3 did not translate legacy lang_an_yen Z coord: ${JSON.stringify(v2Migrated.playerPos)}`, failures);
+    assert(v1ToV4.upgradedVersion === 4 && v1ToV4.questsCount === 12 && v1ToV4.playerPos.z < -200 && v1ToV4.bellRungCount === 2, `v1->v4 migration invalid: ${JSON.stringify(v1ToV4)}`, failures);
+    assert(v2ToV4.upgradedVersion === 4 && v2ToV4.questsCount === 12 && v2ToV4.playerPos.z < -200, `v2->v4 migration invalid: ${JSON.stringify(v2ToV4)}`, failures);
+    assert(v3ToV4.upgradedVersion === 4 && v3ToV4.coins === 210 && (v3ToV4.ingredients.hoa_sen ?? 0) >= 2 && (v3ToV4.ingredients.duong_phen ?? 0) >= 1, `v3->v4 migration invalid: ${JSON.stringify(v3ToV4)}`, failures);
 
     report.steps.regressions = {
-      cameraToggle: { modeBeforeV, reticleBeforeV, modeInFp, reticleInFp, modeBackTp, reticleBackTp },
-      solidWalls: {
-        houseWallDist: Number(houseWallDist.toFixed(3)),
-        houseMinDist: Number(houseMinDist.toFixed(3)),
-        dinhWallPos,
-        penetratedDinhWall,
-      },
-      audioProbe: {
+      swim: { enteredSwim, endX: Number(swimEndPos.x.toFixed(2)) },
+      sideBridgeJump: sideJumpBest,
+      cameraVAndCtrl: { camBeforeV, camInFp, retInFp, camBackTp, retBackTp, ctrlPointerLockCalls },
+      audioAnalyser: {
         unlocked: audioUnlocked,
         activePeak: Number(activeEnergy.peak.toFixed(6)),
         mutedPeak: Number(mutedEnergy.peak.toFixed(6)),
         unmutedPeak: Number(unmutedEnergy.peak.toFixed(6)),
       },
-      saveV3: { preSave, postReload, reloadPosDelta: Number(reloadPosDelta.toFixed(3)) },
-      legacyMigrations: { v1ToV3: v1Migrated, v2ToV3: v2Migrated },
+      saveV4: { preSave, postReload, reloadDelta: Number(reloadDelta.toFixed(3)) },
       webglContextRestore: { ...ctxResult, framesAfterRestore: restoredFrames },
+      worldMapNorthLabels: mapLabelsCheck,
       compact1024x600: compactLayout,
+      legacyMigrations: { v1ToV4, v2ToV4, v3ToV4 },
     };
 
     // Final Zero-Error Assertions

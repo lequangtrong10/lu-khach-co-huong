@@ -13,7 +13,7 @@ import {
   type RecipeId,
 } from '../types';
 import { BEACON_POSITION } from '../world/TerrainHeight';
-import { shareDishWithNpc } from './LifestyleSystems';
+import { giveRemedyToNpc, shareDishWithNpc } from './LifestyleSystems';
 import type { QuestSystem } from './QuestSystem';
 
 const QUEST_COIN_REWARDS: Partial<Record<QuestId, number>> = {
@@ -549,8 +549,12 @@ export class DialogueRunner {
           const dish = this.findFirstOwnedDish();
           if (dish) {
             const npcName = getNpcDefById(npcId).nameVi;
-            shareDishWithNpc(this.store, dish, npcName);
+            shareDishWithNpc(this.store, dish, npcName, npcId);
           }
+          return false;
+        }
+        if (action.key === '__give_remedy__') {
+          giveRemedyToNpc(this.store, npcId);
           return false;
         }
         this.store.setDialogueVar(action.key, action.value);

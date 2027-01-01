@@ -2,10 +2,13 @@ import type {
   BiomeId,
   BoxCollider,
   CollectibleDef,
+  FishingSpotDef,
   LandmarkDef,
   LandmarkId,
+  PerformanceStageDef,
   RegionZone,
   SeatSpotDef,
+  ShelterPointDef,
   SurfaceType,
   Vec3,
   WorldCollisionCircle,
@@ -2154,6 +2157,515 @@ export const DOCK_POSITIONS: ReadonlyArray<{
     position: getGroundedPos(40, 431),
     boatSpawnPos: { x: 40, y: WATER_LEVEL, z: 444 },
     allowedModes: ['sampan', 'sailboat'],
+  },
+];
+
+// ---------------------------------------------------------------------------
+// Expansion 3.5: Thổi Hồn Grounded World Points
+// (Fishing Spots, Folk Performance Stages, Rain Shelters, Night Homes,
+//  Mysterious Market Merchant Spot, Firefly Hidden Shrine Trail Targets)
+// ---------------------------------------------------------------------------
+
+/** 6 scenic fishing spots along rivers, wharves, Chợ Nổi & Vịnh Biển Ngọc. */
+export const FISHING_SPOTS: readonly FishingSpotDef[] = [
+  {
+    id: 'fish_ben_do_chieu',
+    landmarkId: 'ben_do_chieu',
+    labelVi: 'Mũi Cầu Gỗ Bến Đò Chiều',
+    position: getGroundedPos(87.2, -316.8),
+    waterTargetPos: { x: 78, y: WATER_LEVEL, z: -316 },
+    facingYaw: -Math.PI * 0.5,
+    region: 'north',
+  },
+  {
+    id: 'fish_cau_da_reu',
+    landmarkId: 'cau_da_reu',
+    labelVi: 'Bờ Sông Nam Cầu Đá Rêu',
+    position: getGroundedPos(48, -242),
+    waterTargetPos: { x: 66, y: WATER_LEVEL, z: -242 },
+    facingYaw: Math.PI * 0.5,
+    region: 'north',
+  },
+  {
+    id: 'fish_cho_phien',
+    landmarkId: 'cho_phien',
+    labelVi: 'Bãi Câu Ven Sông Chợ Phiên',
+    position: getGroundedPos(114, -190),
+    waterTargetPos: { x: 96, y: WATER_LEVEL, z: -190 },
+    facingYaw: -Math.PI * 0.5,
+    region: 'north',
+  },
+  {
+    id: 'fish_song_huong',
+    landmarkId: 'song_huong_ben_thuyen',
+    labelVi: 'Bến Câu Sông Hương',
+    position: getGroundedPos(75.2, 86.4),
+    waterTargetPos: { x: 84, y: WATER_LEVEL, z: 86 },
+    facingYaw: Math.PI * 0.5,
+    region: 'central',
+  },
+  {
+    id: 'fish_cho_noi',
+    landmarkId: 'cho_noi_mien_tay',
+    labelVi: 'Bờ Kè Câu Cá Chợ Nổi',
+    position: getGroundedPos(61, 296),
+    waterTargetPos: { x: 40, y: WATER_LEVEL, z: 296 },
+    facingYaw: -Math.PI * 0.5,
+    region: 'south',
+  },
+  {
+    id: 'fish_vinh_bien_ngoc',
+    landmarkId: 'vinh_bien_ngoc',
+    labelVi: 'Cầu Tàu Câu Biển Vịnh Ngọc',
+    position: getGroundedPos(41.8, 427),
+    waterTargetPos: { x: 52, y: WATER_LEVEL, z: 427 },
+    facingYaw: Math.PI * 0.5,
+    region: 'south',
+  },
+];
+
+/** 3 cultural folk performance stages across North, Central & South. */
+export const PERFORMANCE_STAGES: readonly PerformanceStageDef[] = [
+  {
+    id: 'stage_nha_ruong_dan_nguyet',
+    landmarkId: 'nha_ruong_co',
+    labelVi: 'Chiếu Đàn Nguyệt Nhà Rường',
+    instrumentVi: 'Đàn Nguyệt Cố Đô',
+    musicStyle: 'dan_nguyet_hue',
+    position: getGroundedPos(-101, 71),
+    facingYaw: 0.35,
+    region: 'central',
+  },
+  {
+    id: 'stage_cho_noi_don_ca',
+    landmarkId: 'cho_noi_mien_tay',
+    labelVi: 'Ghe Đờn Ca Tài Tử Chợ Nổi',
+    instrumentVi: 'Đờn Ca Tài Tử',
+    musicStyle: 'don_ca_nam',
+    position: getGroundedPos(80, 292),
+    facingYaw: -0.6,
+    region: 'south',
+  },
+  {
+    id: 'stage_dinh_lang_hat_cheo',
+    landmarkId: 'dinh_lang_co',
+    labelVi: 'Chiếu Hát Chèo Sân Đình',
+    instrumentVi: 'Hát Chèo Bắc Bộ',
+    musicStyle: 'dan_tranh_bac',
+    position: getGroundedPos(-55, -260),
+    facingYaw: 0,
+    region: 'north',
+  },
+];
+
+/** 24 sheltered eave/interior spots (one for EVERY landmark) for NPC rain/flood refuge. */
+export const SHELTER_POINTS: readonly ShelterPointDef[] = [
+  // Miền Bắc (12)
+  {
+    id: 'shelter_lang_an_yen',
+    landmarkId: 'lang_an_yen',
+    region: 'north',
+    labelVi: 'Quán Trà Bác Năm',
+    position: getGroundedPos(16.0, -247.2),
+    interiorId: 'interior_tea_house',
+  },
+  {
+    id: 'shelter_dinh_lang_co',
+    landmarkId: 'dinh_lang_co',
+    region: 'north',
+    labelVi: 'Gian Giữa Đình Làng Cổ',
+    position: getGroundedPos(-55.0, -273.0),
+    interiorId: 'interior_dinh_lang',
+  },
+  {
+    id: 'shelter_cau_da_reu',
+    landmarkId: 'cau_da_reu',
+    region: 'north',
+    labelVi: 'Mái Hiên Đầu Cầu Đá Rêu',
+    position: getGroundedPos(41.0, -252.5),
+  },
+  {
+    id: 'shelter_ben_do_chieu',
+    landmarkId: 'ben_do_chieu',
+    region: 'north',
+    labelVi: 'Hiên Lều Bến Đò Chiều',
+    position: getGroundedPos(119.5, -318.0),
+  },
+  {
+    id: 'shelter_cho_phien',
+    landmarkId: 'cho_phien',
+    region: 'north',
+    labelVi: 'Mái Sạp Chợ Phiên',
+    position: getGroundedPos(155.5, -199.0),
+  },
+  {
+    id: 'shelter_doi_lua_vang',
+    landmarkId: 'doi_lua_vang',
+    region: 'north',
+    labelVi: 'Hiên Chòi Canh Lúa',
+    position: getGroundedPos(-147.0, -179.5),
+  },
+  {
+    id: 'shelter_rung_truc_suong',
+    landmarkId: 'rung_truc_suong',
+    region: 'north',
+    labelVi: 'Mái Am Trúc Cổ',
+    position: getGroundedPos(-187.5, -310.0),
+  },
+  {
+    id: 'shelter_mieu_co_suong_mu',
+    landmarkId: 'mieu_co_suong_mu',
+    region: 'north',
+    labelVi: 'Gian Thờ Miếu Cổ Sương Mù',
+    position: getGroundedPos(-254.5, -287.2),
+    interiorId: 'interior_mieu_co',
+  },
+  {
+    id: 'shelter_thac_bac',
+    landmarkId: 'thac_bac',
+    region: 'mountain',
+    labelVi: 'Hốc Đá Trú Mưa Thác Bạc',
+    position: getGroundedPos(-276.0, -174.0),
+  },
+  {
+    id: 'shelter_chua_co_dinh_may',
+    landmarkId: 'chua_co_dinh_may',
+    region: 'mountain',
+    labelVi: 'Chính Điện Chùa Cổ Đỉnh Mây',
+    position: getGroundedPos(190.0, -108.0),
+    interiorId: 'interior_temple_hall',
+  },
+  {
+    id: 'shelter_dai_vong_co',
+    landmarkId: 'dai_vong_co',
+    region: 'mountain',
+    labelVi: 'Hành Lang Đá Đài Vọng Cổ',
+    position: getGroundedPos(-68.0, -49.0),
+  },
+  {
+    id: 'shelter_lang_gom_bat_trang',
+    landmarkId: 'lang_gom_bat_trang',
+    region: 'north',
+    labelVi: 'Mái Xưởng Lò Gốm Bát Tràng',
+    position: getGroundedPos(246.0, -247.5),
+  },
+
+  // Miền Trung (8)
+  {
+    id: 'shelter_vuon_dao',
+    landmarkId: 'vuon_dao',
+    region: 'central',
+    labelVi: 'Thư Các Vườn Đào',
+    position: getGroundedPos(-200.0, -22.0),
+    interiorId: 'interior_scholar_pavilion',
+  },
+  {
+    id: 'shelter_nha_ruong_co',
+    landmarkId: 'nha_ruong_co',
+    region: 'central',
+    labelVi: 'Nhà Rường Cố Đô',
+    position: getGroundedPos(-95.0, 62.0),
+    interiorId: 'interior_nha_ruong',
+  },
+  {
+    id: 'shelter_song_huong_ben_thuyen',
+    landmarkId: 'song_huong_ben_thuyen',
+    region: 'central',
+    labelVi: 'Thủy Tạ Bến Thuyền Sông Hương',
+    position: getGroundedPos(44.0, 84.0),
+  },
+  {
+    id: 'shelter_chua_cau_hoi_an',
+    landmarkId: 'chua_cau_hoi_an',
+    region: 'central',
+    labelVi: 'Mái Che Chùa Cầu Hội An',
+    position: getGroundedPos(115.0, 110.0),
+  },
+  {
+    id: 'shelter_thuong_cang_hoi_an',
+    landmarkId: 'thuong_cang_hoi_an',
+    region: 'central',
+    labelVi: 'Hiên Phố Cổ Hội An',
+    position: getGroundedPos(208.5, 112.0),
+  },
+  {
+    id: 'shelter_quan_tro_dem_mua',
+    landmarkId: 'quan_tro_dem_mua',
+    region: 'central',
+    labelVi: 'Quán Trọ Đêm Mưa',
+    position: getGroundedPos(-25.0, 147.0),
+    interiorId: 'interior_inn',
+  },
+  {
+    id: 'shelter_deo_may_hai_van',
+    landmarkId: 'deo_may_hai_van',
+    region: 'mountain',
+    labelVi: 'Vòm Cổng Hải Vân Quan',
+    position: getGroundedPos(-234.0, 142.0),
+  },
+  {
+    id: 'shelter_thap_co_cham_pa',
+    landmarkId: 'thap_co_cham_pa',
+    region: 'central',
+    labelVi: 'Điện Trong Tháp Cổ Chăm Pa',
+    position: getGroundedPos(250.0, 212.5),
+    interiorId: 'interior_cham_tower',
+  },
+
+  // Miền Nam & Duyên Hải (4)
+  {
+    id: 'shelter_cho_noi_mien_tay',
+    landmarkId: 'cho_noi_mien_tay',
+    region: 'south',
+    labelVi: 'Mái Lá Bến Chợ Nổi',
+    position: getGroundedPos(79.0, 286.0),
+  },
+  {
+    id: 'shelter_lang_nha_la',
+    landmarkId: 'lang_nha_la',
+    region: 'south',
+    labelVi: 'Hiên Nhà Lá Phương Nam',
+    position: getGroundedPos(-101.5, 278.5),
+  },
+  {
+    id: 'shelter_tram_dich_nam_bo',
+    landmarkId: 'tram_dich_nam_bo',
+    region: 'south',
+    labelVi: 'Hiên Trạm Dịch Nam Bộ',
+    position: getGroundedPos(-186.5, 328.5),
+  },
+  {
+    id: 'shelter_vinh_bien_ngoc',
+    landmarkId: 'vinh_bien_ngoc',
+    region: 'south',
+    labelVi: 'Chòi Neo Thuyền Vịnh Biển Ngọc',
+    position: getGroundedPos(40.0, 392.0),
+  },
+];
+
+/** Per-landmark quiet resting/home spots for NPCs between 22:00 and 05:00. */
+export const NIGHT_HOME_POINTS: readonly ShelterPointDef[] = [
+  // Miền Bắc (12)
+  {
+    id: 'night_lang_an_yen',
+    landmarkId: 'lang_an_yen',
+    region: 'north',
+    labelVi: 'Hiên Nhà Cổ Làng An Yên',
+    position: getGroundedPos(-14.0, -246.0),
+  },
+  {
+    id: 'night_dinh_lang_co',
+    landmarkId: 'dinh_lang_co',
+    region: 'north',
+    labelVi: 'Gian Đông Đình Làng Cổ',
+    position: getGroundedPos(-52.2, -273.2),
+    interiorId: 'interior_dinh_lang',
+  },
+  {
+    id: 'night_cau_da_reu',
+    landmarkId: 'cau_da_reu',
+    region: 'north',
+    labelVi: 'Trạm Nghỉ Đầu Cầu Đá Rêu',
+    position: getGroundedPos(39.5, -257.5),
+  },
+  {
+    id: 'night_ben_do_chieu',
+    landmarkId: 'ben_do_chieu',
+    region: 'north',
+    labelVi: 'Lều Nghỉ Bến Đò Chiều',
+    position: getGroundedPos(119.0, -315.5),
+  },
+  {
+    id: 'night_cho_phien',
+    landmarkId: 'cho_phien',
+    region: 'north',
+    labelVi: 'Góc Nghỉ Phố Chợ Phiên',
+    position: getGroundedPos(147.0, -198.5),
+  },
+  {
+    id: 'night_doi_lua_vang',
+    landmarkId: 'doi_lua_vang',
+    region: 'north',
+    labelVi: 'Chòi Nghỉ Đồi Lúa Vàng',
+    position: getGroundedPos(-146.5, -182.5),
+  },
+  {
+    id: 'night_rung_truc_suong',
+    landmarkId: 'rung_truc_suong',
+    region: 'north',
+    labelVi: 'Am Nghỉ Rừng Trúc Sương',
+    position: getGroundedPos(-186.5, -307.0),
+  },
+  {
+    id: 'night_mieu_co_suong_mu',
+    landmarkId: 'mieu_co_suong_mu',
+    region: 'north',
+    labelVi: 'Án Nghỉ Miếu Cổ Sương Mù',
+    position: getGroundedPos(-253.2, -286.8),
+    interiorId: 'interior_mieu_co',
+  },
+  {
+    id: 'night_thac_bac',
+    landmarkId: 'thac_bac',
+    region: 'mountain',
+    labelVi: 'Lều Nghỉ Bên Thác Bạc',
+    position: getGroundedPos(-274.0, -172.0),
+  },
+  {
+    id: 'night_chua_co_dinh_may',
+    landmarkId: 'chua_co_dinh_may',
+    region: 'mountain',
+    labelVi: 'Thiền Đường Chùa Cổ Đỉnh Mây',
+    position: getGroundedPos(188.5, -106.8),
+    interiorId: 'interior_temple_hall',
+  },
+  {
+    id: 'night_dai_vong_co',
+    landmarkId: 'dai_vong_co',
+    region: 'mountain',
+    labelVi: 'Bậc Nghỉ Đài Vọng Cổ',
+    position: getGroundedPos(-62.0, -51.0),
+  },
+  {
+    id: 'night_lang_gom_bat_trang',
+    landmarkId: 'lang_gom_bat_trang',
+    region: 'north',
+    labelVi: 'Nhà Thợ Gốm Bát Tràng',
+    position: getGroundedPos(245.5, -251.5),
+  },
+
+  // Miền Trung (8)
+  {
+    id: 'night_vuon_dao',
+    landmarkId: 'vuon_dao',
+    region: 'central',
+    labelVi: 'Gác Nghỉ Thư Các Vườn Đào',
+    position: getGroundedPos(-198.2, -22.0),
+    interiorId: 'interior_scholar_pavilion',
+  },
+  {
+    id: 'night_nha_ruong_co',
+    landmarkId: 'nha_ruong_co',
+    region: 'central',
+    labelVi: 'Gian Nghỉ Nhà Rường Cố Đô',
+    position: getGroundedPos(-92.8, 62.0),
+    interiorId: 'interior_nha_ruong',
+  },
+  {
+    id: 'night_song_huong_ben_thuyen',
+    landmarkId: 'song_huong_ben_thuyen',
+    region: 'central',
+    labelVi: 'Hiên Nghỉ Bờ Sông Hương',
+    position: getGroundedPos(44.0, 88.5),
+  },
+  {
+    id: 'night_chua_cau_hoi_an',
+    landmarkId: 'chua_cau_hoi_an',
+    region: 'central',
+    labelVi: 'Nhà Cổ Đầu Chùa Cầu',
+    position: getGroundedPos(95.0, 108.0),
+  },
+  {
+    id: 'night_thuong_cang_hoi_an',
+    landmarkId: 'thuong_cang_hoi_an',
+    region: 'central',
+    labelVi: 'Thương Xá Phố Cổ Hội An',
+    position: getGroundedPos(208.5, 129.0),
+  },
+  {
+    id: 'night_quan_tro_dem_mua',
+    landmarkId: 'quan_tro_dem_mua',
+    region: 'central',
+    labelVi: 'Gian Ấm Quán Trọ Đêm Mưa',
+    position: getGroundedPos(-22.5, 148.0),
+    interiorId: 'interior_inn',
+  },
+  {
+    id: 'night_deo_may_hai_van',
+    landmarkId: 'deo_may_hai_van',
+    region: 'mountain',
+    labelVi: 'Trạm Canh Đèo Mây Hải Vân',
+    position: getGroundedPos(-232.0, 148.0),
+  },
+  {
+    id: 'night_thap_co_cham_pa',
+    landmarkId: 'thap_co_cham_pa',
+    region: 'central',
+    labelVi: 'Hành Lang Trong Tháp Cổ Chăm Pa',
+    position: getGroundedPos(252.0, 212.5),
+    interiorId: 'interior_cham_tower',
+  },
+
+  // Miền Nam & Duyên Hải (4)
+  {
+    id: 'night_cho_noi_mien_tay',
+    landmarkId: 'cho_noi_mien_tay',
+    region: 'south',
+    labelVi: 'Chòi Bờ Bến Chợ Nổi',
+    position: getGroundedPos(81.0, 288.0),
+  },
+  {
+    id: 'night_lang_nha_la',
+    landmarkId: 'lang_nha_la',
+    region: 'south',
+    labelVi: 'Chòi Dừa Làng Nhà Lá',
+    position: getGroundedPos(-87.5, 293.0),
+  },
+  {
+    id: 'night_tram_dich_nam_bo',
+    landmarkId: 'tram_dich_nam_bo',
+    region: 'south',
+    labelVi: 'Nhà Trạm Dịch Nam Bộ',
+    position: getGroundedPos(-185.0, 324.0),
+  },
+  {
+    id: 'night_vinh_bien_ngoc',
+    landmarkId: 'vinh_bien_ngoc',
+    region: 'south',
+    labelVi: 'Lều Chài Vịnh Biển Ngọc',
+    position: getGroundedPos(68.0, 374.0),
+  },
+];
+
+export function getShelterForLandmark(landmarkId: LandmarkId): ShelterPointDef {
+  return (
+    SHELTER_POINTS.find((s) => s.landmarkId === landmarkId) ?? SHELTER_POINTS[0]
+  );
+}
+
+export function getNightHomeForLandmark(landmarkId: LandmarkId): ShelterPointDef {
+  return (
+    NIGHT_HOME_POINTS.find((s) => s.landmarkId === landmarkId) ?? NIGHT_HOME_POINTS[0]
+  );
+}
+
+/** Spot at Chợ Phiên where the mysterious rare-goods merchant appears on Market Days / Rằm. */
+export const MARKET_MERCHANT_POS: Vec3 = getGroundedPos(156, -194);
+
+/** Hidden shrine trail targets for night firefly road events. */
+export const HIDDEN_SHRINE_TRAIL_TARGETS: ReadonlyArray<{
+  id: string;
+  landmarkId: LandmarkId;
+  labelVi: string;
+  position: Vec3;
+}> = [
+  {
+    id: 'shrine_trail_mieu_co',
+    landmarkId: 'mieu_co_suong_mu',
+    labelVi: 'Miếu Cổ Sương Mù',
+    position: getGroundedPos(-250, -278),
+  },
+  {
+    id: 'shrine_trail_dai_vong_co',
+    landmarkId: 'dai_vong_co',
+    labelVi: 'Đài Vọng Cổ',
+    position: getGroundedPos(-62, -48),
+  },
+  {
+    id: 'shrine_trail_thap_cham',
+    landmarkId: 'thap_co_cham_pa',
+    labelVi: 'Tháp Cổ Chăm Pa',
+    position: getGroundedPos(246, 222),
   },
 ];
 
